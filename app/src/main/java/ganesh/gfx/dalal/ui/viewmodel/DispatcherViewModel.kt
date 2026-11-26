@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -56,6 +57,9 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
     private val _filteredApps = MutableStateFlow<List<InstalledApp>>(emptyList())
     val filteredApps: StateFlow<List<InstalledApp>> = _filteredApps.asStateFlow()
 
+    private val _showAllApps = MutableStateFlow(false)
+    val showAllApps: StateFlow<Boolean> = _showAllApps.asStateFlow()
+
     init {
         shizukuManager.registerListeners()
         // Monitor Shizuku state
@@ -83,6 +87,7 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
 
     fun setIncomingLink(link: IncomingLink) {
         currentLink = link
+        _showAllApps.value = false
         discoverApps()
     }
 
@@ -103,11 +108,18 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun discoverApps() {
         val link = currentLink ?: return
+        val includeAll = _showAllApps.value
         _uiState.value = UiState.Loading
 
         viewModelScope.launch {
+            val additionalPackages = preferencesRepository.additionalApps.first()
             val apps = withContext(Dispatchers.IO) {
-                appRepository.findDisabledHandlers(link.uri, link.mimeType)
+                appRepository.findHandlers(
+                    uri = link.uri,
+                    mimeType = link.mimeType,
+                    additionalPackages = additionalPackages,
+                    includeAllEnabled = includeAll
+                )
             }
 
             if (apps.isEmpty()) {
@@ -119,6 +131,12 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun showAllSupportedApps() {
+        if (_showAllApps.value) return
+        _showAllApps.value = true
+        discoverApps()
+    }
+
     fun refreshApps() {
         discoverApps()
     }
@@ -127,6 +145,20 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
         val link = currentLink
         if (link == null) {
             _uiState.value = UiState.Error("No link to dispatch")
+            return
+        }
+
+        // Enabled additional apps can be launched directly without Shizuku
+        if (app.isEnabled) {
+            val dispatchResult = linkRepository.dispatchLink(link, app)
+            when (dispatchResult) {
+                is LinkRepository.DispatchResult.Success -> {
+                    _uiState.value = UiState.LaunchSuccess(app)
+                }
+                is LinkRepository.DispatchResult.Failure -> {
+                    _uiState.value = UiState.Error(dispatchResult.message)
+                }
+            }
             return
         }
 
@@ -190,6 +222,10 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
                 }
             }
         }
+    }
+
+    fun refreshShizukuState() {
+        shizukuManager.refreshState()
     }
 
     fun requestShizukuPermission() {

@@ -24,6 +24,11 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: DispatcherViewModel by viewModels()
 
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshShizukuState()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

@@ -23,8 +23,15 @@ class ShareReceiverActivity : ComponentActivity() {
 
     private val viewModel: DispatcherViewModel by viewModels()
 
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshShizukuState()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+        overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
         enableEdgeToEdge()
 
         val incomingLink = intent?.let { IncomingLink.fromSendIntent(it) }

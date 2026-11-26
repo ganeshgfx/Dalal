@@ -105,14 +105,17 @@ class ShizukuManager(private val packageManager: PackageManager) {
 
     private fun computeState(): ShizukuState {
         return try {
-            if (!isShizukuInstalled(packageManager)) {
+            // Check binder first so hidden/renamed Shizuku (or Sui) is detected when running
+            if (Shizuku.pingBinder()) {
+                if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                    ShizukuState.NoPermission
+                } else {
+                    ShizukuState.Ready
+                }
+            } else if (!isShizukuInstalled(packageManager)) {
                 ShizukuState.NotInstalled
-            } else if (!Shizuku.pingBinder()) {
-                ShizukuState.NotRunning
-            } else if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-                ShizukuState.NoPermission
             } else {
-                ShizukuState.Ready
+                ShizukuState.NotRunning
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error checking Shizuku state", e)
@@ -121,6 +124,7 @@ class ShizukuManager(private val packageManager: PackageManager) {
     }
 
     fun isShizukuInstalled(pm: PackageManager): Boolean {
+        if (Shizuku.pingBinder()) return true
         return try {
             pm.getPackageInfo(SHIZUKU_PACKAGE, 0)
             true

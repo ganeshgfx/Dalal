@@ -54,7 +54,7 @@
             android:exported="true"
             android:excludeFromRecents="true"
             android:launchMode="singleTask"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:theme="@style/Theme.Dalal.Translucent"
             android:label="Dalal">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -71,7 +71,7 @@
             android:exported="true"
             android:excludeFromRecents="true"
             android:launchMode="singleTask"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:theme="@style/Theme.Dalal.Translucent"
             android:label="Dalal">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

@@ -1,0 +1,235 @@
+package ganesh.gfx.dalal.shizuku
+
+import android.content.ComponentName
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.os.IBinder
+import android.os.Process
+import android.util.Log
+import ganesh.gfx.dalal.BuildConfig
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import rikka.shizuku.Shizuku
+import kotlin.coroutines.resume
+
+/**
+ * Manages Shizuku lifecycle: installation detection, permission, binder,
+ * and UserService binding for privileged package operations.
+ */
+class ShizukuManager(private val packageManager: PackageManager) {
+
+    companion object {
+        private const val TAG = "ShizukuManager"
+        private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
+        private const val SERVICE_VERSION = 1
+    }
+
+    sealed class ShizukuState {
+        data object NotInstalled : ShizukuState()
+        data object NotRunning : ShizukuState()
+        data object NoPermission : ShizukuState()
+        data object Ready : ShizukuState()
+        data class Error(val message: String) : ShizukuState()
+    }
+
+    private val _state = MutableStateFlow<ShizukuState>(ShizukuState.NotRunning)
+    val state: StateFlow<ShizukuState> = _state.asStateFlow()
+
+    private var packageManagerService: IPackageManagerService? = null
+    private var isBound = false
+
+    private val serviceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            if (binder != null && binder.pingBinder()) {
+                packageManagerService = IPackageManagerService.Stub.asInterface(binder)
+                isBound = true
+                Log.i(TAG, "UserService connected")
+            } else {
+                Log.e(TAG, "UserService binder invalid")
+                _state.value = ShizukuState.Error("Service binder invalid")
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            packageManagerService = null
+            isBound = false
+            Log.w(TAG, "UserService disconnected")
+        }
+    }
+
+    private val userServiceArgs = Shizuku.UserServiceArgs(
+        ComponentName(BuildConfig.APPLICATION_ID, PackageManagerServiceImpl::class.java.name)
+    )
+        .daemon(false)
+        .processNameSuffix("pkg_mgr")
+        .tag("dalal_pkg_mgr")
+        .debuggable(BuildConfig.DEBUG)
+        .version(SERVICE_VERSION)
+
+    private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
+        Log.i(TAG, "Shizuku binder received")
+        refreshState()
+    }
+
+    private val binderDeadListener = Shizuku.OnBinderDeadListener {
+        Log.w(TAG, "Shizuku binder dead")
+        packageManagerService = null
+        isBound = false
+        _state.value = ShizukuState.NotRunning
+    }
+
+    private val permissionResultListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+        Log.i(TAG, "Permission result: code=$requestCode, granted=${grantResult == PackageManager.PERMISSION_GRANTED}")
+        refreshState()
+    }
+
+    fun registerListeners() {
+        Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
+        Shizuku.addBinderDeadListener(binderDeadListener)
+        Shizuku.addRequestPermissionResultListener(permissionResultListener)
+        refreshState()
+    }
+
+    fun unregisterListeners() {
+        Shizuku.removeBinderReceivedListener(binderReceivedListener)
+        Shizuku.removeBinderDeadListener(binderDeadListener)
+        Shizuku.removeRequestPermissionResultListener(permissionResultListener)
+        unbindService()
+    }
+
+    fun refreshState() {
+        _state.value = computeState()
+    }
+
+    private fun computeState(): ShizukuState {
+        return try {
+            if (!isShizukuInstalled(packageManager)) {
+                ShizukuState.NotInstalled
+            } else if (!Shizuku.pingBinder()) {
+                ShizukuState.NotRunning
+            } else if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                ShizukuState.NoPermission
+            } else {
+                ShizukuState.Ready
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error checking Shizuku state", e)
+            ShizukuState.Error(e.message ?: "Unknown error")
+        }
+    }
+
+    fun isShizukuInstalled(pm: PackageManager): Boolean {
+        return try {
+            pm.getPackageInfo(SHIZUKU_PACKAGE, 0)
+            true
+        } catch (_: PackageManager.NameNotFoundException) {
+            false
+        }
+    }
+
+    fun requestPermission(requestCode: Int = 0) {
+        try {
+            Shizuku.requestPermission(requestCode)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to request permission", e)
+            _state.value = ShizukuState.Error("Permission request failed: ${e.message}")
+        }
+    }
+
+    fun bindService() {
+        if (isBound) return
+        try {
+            Shizuku.bindUserService(userServiceArgs, serviceConnection)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to bind UserService", e)
+            _state.value = ShizukuState.Error("Bind failed: ${e.message}")
+        }
+    }
+
+    private fun unbindService() {
+        if (!isBound) return
+        try {
+            Shizuku.unbindUserService(userServiceArgs, serviceConnection, true)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to unbind UserService", e)
+        }
+        packageManagerService = null
+        isBound = false
+    }
+
+    /**
+     * Enable a package using Shizuku UserService.
+     * Returns OperationResult. Caller should run on background thread.
+     */
+    fun enablePackage(packageName: String): OperationResult {
+        val service = packageManagerService
+            ?: return OperationResult(false, -1, "UserService not connected")
+
+        val userId = Process.myUid() / 100_000
+        return try {
+            service.enablePackage(packageName, userId)
+        } catch (e: Exception) {
+            Log.e(TAG, "enablePackage failed", e)
+            OperationResult(false, -1, "Exception: ${e.message}")
+        }
+    }
+
+    /**
+     * Check if package is currently enabled.
+     */
+    fun isPackageEnabled(packageName: String): Boolean {
+        val service = packageManagerService ?: return false
+        val userId = Process.myUid() / 100_000
+        return try {
+            service.isPackageEnabled(packageName, userId)
+        } catch (e: Exception) {
+            Log.e(TAG, "isPackageEnabled failed", e)
+            false
+        }
+    }
+
+    /**
+     * Suspend wrapper: binds service and waits for connection, then enables package.
+     */
+    suspend fun enablePackageAsync(packageName: String): OperationResult {
+        if (_state.value != ShizukuState.Ready) {
+            return OperationResult(false, -1, "Shizuku not ready: ${_state.value}")
+        }
+
+        // Ensure service is bound
+        if (!isBound) {
+            val bound = awaitServiceBind()
+            if (!bound) {
+                return OperationResult(false, -1, "Failed to bind UserService")
+            }
+        }
+
+        return enablePackage(packageName)
+    }
+
+    private suspend fun awaitServiceBind(): Boolean = suspendCancellableCoroutine { continuation ->
+        val tempConnection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                if (binder != null && binder.pingBinder()) {
+                    packageManagerService = IPackageManagerService.Stub.asInterface(binder)
+                    isBound = true
+                    if (continuation.isActive) continuation.resume(true)
+                } else {
+                    if (continuation.isActive) continuation.resume(false)
+                }
+            }
+
+            override fun onServiceDisconnected(name: ComponentName?) {
+                packageManagerService = null
+                isBound = false
+            }
+        }
+        try {
+            Shizuku.bindUserService(userServiceArgs, tempConnection)
+        } catch (e: Exception) {
+            if (continuation.isActive) continuation.resume(false)
+        }
+    }
+}

@@ -17,10 +17,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 class DispatcherViewModel(application: Application) : AndroidViewModel(application) {
 
-    val appRepository = AppRepository(application.packageManager)
+    private val iconSizePx = (44f * application.resources.displayMetrics.density)
+        .roundToInt()
+        .coerceAtLeast(1)
+
+    val appRepository = AppRepository(application.packageManager, iconSizePx)
     val linkRepository = LinkRepository(application)
     val preferencesRepository = PreferencesRepository(application)
     val shizukuManager = ShizukuManager(application.packageManager)

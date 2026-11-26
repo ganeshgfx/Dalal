@@ -1,6 +1,5 @@
 package ganesh.gfx.dalal.ui.components
 
-import android.graphics.drawable.Drawable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,22 +11,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.drawable.toBitmap
 
 @Composable
 fun AppGridItem(
     appName: String,
-    icon: Drawable?,
+    icon: ImageBitmap?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true
@@ -47,12 +43,8 @@ fun AppGridItem(
             verticalArrangement = Arrangement.Center
         ) {
             if (icon != null) {
-                val iconSizePx = with(LocalDensity.current) { 44.dp.roundToPx() }
-                val bitmap = remember(icon, iconSizePx) {
-                    icon.toBitmap(width = iconSizePx, height = iconSizePx).asImageBitmap()
-                }
                 Image(
-                    bitmap = bitmap,
+                    bitmap = icon,
                     contentDescription = null,
                     modifier = Modifier.size(44.dp)
                 )

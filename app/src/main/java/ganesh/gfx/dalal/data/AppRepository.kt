@@ -2,159 +2,171 @@ package ganesh.gfx.dalal.data
 
 import android.content.ComponentName
 import android.content.Intent
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.net.Uri
 import android.util.Log
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import ganesh.gfx.dalal.domain.model.InstalledApp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 
 /**
  * Discovers disabled applications that can handle a given URI.
  */
-class AppRepository(private val pm: PackageManager) {
+class AppRepository(
+    private val pm: PackageManager,
+    private val iconSizePx: Int = 144
+) {
 
     companion object {
         private const val TAG = "AppRepository"
     }
 
+    private data class CandidateApp(
+        val packageName: String,
+        val activityName: String,
+        val appInfo: android.content.pm.ApplicationInfo,
+        val isEnabled: Boolean,
+        val enabledState: Int
+    )
+
     /**
      * Find disabled applications (and manually-added or all enabled applications)
      * matching the given URI.
      */
-    fun findHandlers(
+    suspend fun findHandlers(
         uri: Uri,
         mimeType: String? = null,
         additionalPackages: Set<String> = emptySet(),
         includeAllEnabled: Boolean = false
-    ): List<InstalledApp> {
+    ): List<InstalledApp> = withContext(Dispatchers.IO) {
         val intent = Intent(Intent.ACTION_VIEW).apply {
             data = uri
             if (mimeType != null) type = mimeType
         }
 
-        val flags = PackageManager.MATCH_DISABLED_COMPONENTS or
-                PackageManager.MATCH_DEFAULT_ONLY
-
         val resolveInfos: List<ResolveInfo> = try {
-            pm.queryIntentActivities(intent, flags)
+            pm.queryIntentActivities(intent, PackageManager.MATCH_DISABLED_COMPONENTS)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to query intent activities", e)
             emptyList()
         }
 
-        Log.d(TAG, "Found ${resolveInfos.size} total handlers for $uri")
+        val seenPackages = HashSet<String>(resolveInfos.size)
+        val candidates = ArrayList<CandidateApp>(resolveInfos.size)
 
-        // Also try without MATCH_DEFAULT_ONLY for broader coverage
-        val additionalInfos: List<ResolveInfo> = try {
-            pm.queryIntentActivities(
-                intent,
-                PackageManager.MATCH_DISABLED_COMPONENTS
-            )
-        } catch (e: Exception) {
-            emptyList()
+        for (resolveInfo in resolveInfos) {
+            val activityInfo = resolveInfo.activityInfo ?: continue
+            val packageName = activityInfo.packageName
+            if (packageName == "ganesh.gfx.dalal" || !activityInfo.exported) continue
+            if (!seenPackages.add(packageName)) continue
+
+            val appInfo = activityInfo.applicationInfo ?: try {
+                pm.getApplicationInfo(packageName, PackageManager.MATCH_DISABLED_COMPONENTS)
+            } catch (_: PackageManager.NameNotFoundException) {
+                continue
+            }
+
+            if (appInfo.enabled) {
+                if (!includeAllEnabled && packageName !in additionalPackages) continue
+                candidates.add(
+                    CandidateApp(
+                        packageName = packageName,
+                        activityName = activityInfo.name,
+                        appInfo = appInfo,
+                        isEnabled = true,
+                        enabledState = PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                    )
+                )
+            } else {
+                val enabledState = pm.getApplicationEnabledSetting(packageName)
+                val isDisabled = enabledState == PackageManager.COMPONENT_ENABLED_STATE_DISABLED ||
+                    enabledState == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER ||
+                    enabledState == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED
+                if (!isDisabled) continue
+
+                candidates.add(
+                    CandidateApp(
+                        packageName = packageName,
+                        activityName = activityInfo.name,
+                        appInfo = appInfo,
+                        isEnabled = false,
+                        enabledState = enabledState
+                    )
+                )
+            }
         }
 
-        val allInfos = (resolveInfos + additionalInfos)
-            .distinctBy { "${it.activityInfo.packageName}/${it.activityInfo.name}" }
-
-        return allInfos.mapNotNull { resolveInfo ->
-            processResolveInfo(resolveInfo, additionalPackages, includeAllEnabled)
-        }.distinctBy { it.packageName }
+        coroutineScope {
+            candidates.map { candidate ->
+                async {
+                    val appName = try {
+                        candidate.appInfo.loadLabel(pm).toString()
+                    } catch (_: Exception) {
+                        candidate.packageName
+                    }
+                    val icon = loadScaledIcon(candidate.appInfo)
+                    InstalledApp(
+                        packageName = candidate.packageName,
+                        appName = appName,
+                        icon = icon,
+                        activityName = candidate.activityName,
+                        isEnabled = candidate.isEnabled,
+                        enabledState = candidate.enabledState
+                    )
+                }
+            }.awaitAll()
+        }
     }
 
-    private fun processResolveInfo(
-        resolveInfo: ResolveInfo,
-        additionalPackages: Set<String>,
-        includeAllEnabled: Boolean
-    ): InstalledApp? {
-        val activityInfo = resolveInfo.activityInfo ?: return null
-        val packageName = activityInfo.packageName
-
-        // Skip our own package
-        if (packageName == "ganesh.gfx.dalal") return null
-
-        // Check if activity is exported (required to launch)
-        if (!activityInfo.exported) return null
-
-        // Get application info to check enabled state
-        val appInfo = try {
-            pm.getApplicationInfo(
-                packageName,
-                PackageManager.MATCH_DISABLED_COMPONENTS
-            )
-        } catch (e: PackageManager.NameNotFoundException) {
-            Log.d(TAG, "Package not found: $packageName")
-            return null
-        }
-
-        val enabledState = pm.getApplicationEnabledSetting(packageName)
-        val isDisabled = !appInfo.enabled && (
-            enabledState == PackageManager.COMPONENT_ENABLED_STATE_DISABLED ||
-            enabledState == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER ||
-            enabledState == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED
-        )
-        val isIncludedEnabled = appInfo.enabled && (includeAllEnabled || packageName in additionalPackages)
-
-        if (!isDisabled && !isIncludedEnabled) return null
-
-        val appName = try {
-            appInfo.loadLabel(pm).toString()
-        } catch (_: Exception) {
-            packageName
-        }
-
-        val icon = try {
+    private fun loadScaledIcon(appInfo: android.content.pm.ApplicationInfo): ImageBitmap? {
+        return try {
             appInfo.loadIcon(pm)
+                .toBitmap(width = iconSizePx, height = iconSizePx)
+                .asImageBitmap()
         } catch (_: Exception) {
             null
         }
-
-        return InstalledApp(
-            packageName = packageName,
-            appName = appName,
-            icon = icon,
-            activityName = activityInfo.name,
-            isEnabled = appInfo.enabled,
-            enabledState = enabledState
-        )
     }
 
     /**
      * List enabled launchable/user applications so the user can pick additional
      * enabled apps in Settings.
      */
-    fun getEnabledApps(): List<InstalledApp> {
-        return try {
-            pm.getInstalledApplications(0)
-                .asSequence()
+    suspend fun getEnabledApps(): List<InstalledApp> = withContext(Dispatchers.IO) {
+        try {
+            val enabledApps = pm.getInstalledApplications(0)
                 .filter { appInfo ->
                     appInfo.enabled &&
                         appInfo.packageName != "ganesh.gfx.dalal" &&
                         pm.getLaunchIntentForPackage(appInfo.packageName) != null
                 }
-                .map { appInfo ->
-                    val appName = try {
-                        appInfo.loadLabel(pm).toString()
-                    } catch (_: Exception) {
-                        appInfo.packageName
+
+            coroutineScope {
+                enabledApps.map { appInfo ->
+                    async {
+                        val appName = try {
+                            appInfo.loadLabel(pm).toString()
+                        } catch (_: Exception) {
+                            appInfo.packageName
+                        }
+                        InstalledApp(
+                            packageName = appInfo.packageName,
+                            appName = appName,
+                            icon = loadScaledIcon(appInfo),
+                            activityName = "",
+                            isEnabled = true,
+                            enabledState = PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                        )
                     }
-                    val icon = try {
-                        appInfo.loadIcon(pm)
-                    } catch (_: Exception) {
-                        null
-                    }
-                    InstalledApp(
-                        packageName = appInfo.packageName,
-                        appName = appName,
-                        icon = icon,
-                        activityName = "",
-                        isEnabled = true,
-                        enabledState = pm.getApplicationEnabledSetting(appInfo.packageName)
-                    )
-                }
-                .sortedBy { it.appName.lowercase() }
-                .toList()
+                }.awaitAll()
+            }.sortedBy { it.appName.lowercase() }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to list enabled apps", e)
             emptyList()

@@ -2,6 +2,10 @@ package ganesh.gfx.dalal.ui.screens
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -100,6 +104,11 @@ fun DispatcherScreen(
         ) {
             AnimatedContent(
                 targetState = uiState,
+                transitionSpec = {
+                    (fadeIn(animationSpec = tween(150)) togetherWith
+                        fadeOut(animationSpec = tween(100)))
+                        .using(null)
+                },
                 label = "dispatcher_content"
             ) { state ->
                 when (state) {

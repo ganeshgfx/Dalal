@@ -118,11 +118,13 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
 
         viewModelScope.launch {
             val additionalPackages = preferencesRepository.additionalApps.first()
+            val excludedPackages = preferencesRepository.excludedApps.first()
             val apps = withContext(Dispatchers.IO) {
                 appRepository.findHandlers(
                     uri = link.uri,
                     mimeType = link.mimeType,
                     additionalPackages = additionalPackages,
+                    excludedPackages = excludedPackages,
                     includeAllEnabled = includeAll
                 )
             }

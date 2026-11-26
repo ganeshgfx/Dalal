@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Error
 import androidx.compose.material.icons.outlined.Info
@@ -73,7 +74,11 @@ fun SettingsScreen(
     val additionalApps by viewModel.preferencesRepository.additionalApps.collectAsState(
         initial = emptySet()
     )
+    val excludedApps by viewModel.preferencesRepository.excludedApps.collectAsState(
+        initial = emptySet()
+    )
     var showAdditionalAppsPicker by remember { mutableStateOf(false) }
+    var showExcludedAppsPicker by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
@@ -234,6 +239,26 @@ fun SettingsScreen(
                     .clickable { showAdditionalAppsPicker = true }
             )
 
+            ListItem(
+                headlineContent = { Text("Excluded Apps") },
+                supportingContent = {
+                    val count = excludedApps.size
+                    Text(
+                        if (count == 0) {
+                            "Hide selected apps from the link sheet"
+                        } else {
+                            "$count ${if (count == 1) "app" else "apps"} excluded"
+                        }
+                    )
+                },
+                leadingContent = {
+                    Icon(Icons.Outlined.Block, contentDescription = null)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showExcludedAppsPicker = true }
+            )
+
             Spacer(modifier = Modifier.height(8.dp))
 
             // About Section
@@ -257,9 +282,12 @@ fun SettingsScreen(
     }
 
     if (showAdditionalAppsPicker) {
-        AdditionalAppsPickerDialog(
+        AppPickerDialog(
+            title = "Additional Enabled Apps",
+            description = "Selected apps appear in the link sheet only if they support the opened link.",
+            emptyText = "No matching enabled apps",
             selectedPackages = additionalApps,
-            loadEnabledApps = { viewModel.appRepository.getEnabledApps() },
+            loadApps = { viewModel.appRepository.getEnabledApps() },
             onToggleApp = { pkg ->
                 scope.launch {
                     viewModel.preferencesRepository.toggleAdditionalApp(pkg)
@@ -268,12 +296,31 @@ fun SettingsScreen(
             onDismiss = { showAdditionalAppsPicker = false }
         )
     }
+
+    if (showExcludedAppsPicker) {
+        AppPickerDialog(
+            title = "Excluded Apps",
+            description = "Selected apps are hidden from the link sheet even if they support the link.",
+            emptyText = "No matching apps",
+            selectedPackages = excludedApps,
+            loadApps = { viewModel.appRepository.getEnabledApps(includeDisabled = true) },
+            onToggleApp = { pkg ->
+                scope.launch {
+                    viewModel.preferencesRepository.toggleExcludedApp(pkg)
+                }
+            },
+            onDismiss = { showExcludedAppsPicker = false }
+        )
+    }
 }
 
 @Composable
-private fun AdditionalAppsPickerDialog(
+private fun AppPickerDialog(
+    title: String,
+    description: String,
+    emptyText: String,
     selectedPackages: Set<String>,
-    loadEnabledApps: suspend () -> List<InstalledApp>,
+    loadApps: suspend () -> List<InstalledApp>,
     onToggleApp: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -281,7 +328,7 @@ private fun AdditionalAppsPickerDialog(
     var query by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
-        apps = loadEnabledApps()
+        apps = loadApps()
     }
 
     val filteredApps = remember(apps, query, selectedPackages) {
@@ -302,11 +349,11 @@ private fun AdditionalAppsPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Additional Enabled Apps") },
+        title = { Text(title) },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "Selected apps appear in the link sheet only if they support the opened link.",
+                    text = description,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 12.dp)
@@ -340,7 +387,7 @@ private fun AdditionalAppsPickerDialog(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "No matching enabled apps",
+                            text = emptyText,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

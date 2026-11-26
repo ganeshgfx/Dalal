@@ -136,6 +136,16 @@ fun DispatcherScreen(
                                     enabled = state !is DispatcherViewModel.UiState.Enabling
                                 )
                             }
+                            if (!showAllApps) {
+                                item(key = "__show_all__") {
+                                    ShowAllAppsGridItem(
+                                        onClick = {
+                                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                            viewModel.showAllSupportedApps()
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
                     is DispatcherViewModel.UiState.NoAppsFound -> {
@@ -162,8 +172,18 @@ fun DispatcherScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(top = 4.dp)
+                                modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)
                             )
+                            if (!showAllApps) {
+                                TextButton(
+                                    onClick = {
+                                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                        viewModel.showAllSupportedApps()
+                                    }
+                                ) {
+                                    Text("Show all supported apps")
+                                }
+                            }
                         }
                     }
                     is DispatcherViewModel.UiState.Enabling -> {
@@ -210,6 +230,45 @@ fun DispatcherScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ShowAllAppsGridItem(
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(
+                modifier = Modifier.size(44.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Apps,
+                    contentDescription = "Show all supported apps",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+            Text(
+                text = "All apps",
+                style = MaterialTheme.typography.labelMedium,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 8.dp),
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }

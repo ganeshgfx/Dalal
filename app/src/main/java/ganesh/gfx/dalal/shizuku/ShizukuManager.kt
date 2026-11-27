@@ -23,7 +23,7 @@ class ShizukuManager(private val packageManager: PackageManager) {
     companion object {
         private const val TAG = "ShizukuManager"
         private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
-        private const val SERVICE_VERSION = 1
+        private const val SERVICE_VERSION = 2
     }
 
     sealed class ShizukuState {
@@ -211,6 +211,28 @@ class ShizukuManager(private val packageManager: PackageManager) {
         }
 
         return enablePackage(packageName)
+    }
+
+    suspend fun readFileAsync(path: String): String? {
+        if (_state.value != ShizukuState.Ready) return null
+        if (!isBound && !awaitServiceBind()) return null
+        return try {
+            packageManagerService?.readTextFile(path)
+        } catch (e: Exception) {
+            Log.e(TAG, "readFileAsync failed: $path", e)
+            null
+        }
+    }
+
+    suspend fun writeFileAsync(path: String, content: String): Boolean {
+        if (_state.value != ShizukuState.Ready) return false
+        if (!isBound && !awaitServiceBind()) return false
+        return try {
+            packageManagerService?.writeTextFile(path, content) ?: false
+        } catch (e: Exception) {
+            Log.e(TAG, "writeFileAsync failed: $path", e)
+            false
+        }
     }
 
     private suspend fun awaitServiceBind(): Boolean = suspendCancellableCoroutine { continuation ->

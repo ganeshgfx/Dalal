@@ -67,7 +67,11 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
     val showAllApps: StateFlow<Boolean> = _showAllApps.asStateFlow()
 
     init {
+        preferencesRepository.attachShizuku(shizukuManager)
         shizukuManager.registerListeners()
+        viewModelScope.launch {
+            preferencesRepository.autoRestoreIfEmpty()
+        }
         // Monitor Shizuku state
         viewModelScope.launch {
             shizukuManager.state.collect { state ->
@@ -78,6 +82,9 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
                     is ShizukuManager.ShizukuState.Ready -> {
                         // Auto-bind service when ready
                         shizukuManager.bindService()
+                        viewModelScope.launch {
+                            preferencesRepository.autoRestoreIfEmpty()
+                        }
                         ShizukuUiState.Ready
                     }
                     is ShizukuManager.ShizukuState.Error -> ShizukuUiState.Error(state.message)

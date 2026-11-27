@@ -1,7 +1,12 @@
 package ganesh.gfx.dalal.data
 
 import android.app.UiModeManager
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -9,12 +14,26 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import ganesh.gfx.dalal.domain.model.AutoOpenRule
 import ganesh.gfx.dalal.domain.model.LinkMatchType
+import ganesh.gfx.dalal.shizuku.ShizukuManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 
 private val Context.dataStore by preferencesDataStore(name = "dalal_preferences")
 
 class PreferencesRepository(private val context: Context) {
+
+    @Volatile
+    private var shizukuManager: ShizukuManager? = null
+
+    fun attachShizuku(manager: ShizukuManager) {
+        shizukuManager = manager
+    }
 
     companion object {
         private val THEME_KEY = stringPreferencesKey("theme_mode")
@@ -23,6 +42,15 @@ class PreferencesRepository(private val context: Context) {
         private val AUTO_OPEN_RULES_KEY = stringPreferencesKey("auto_open_rules")
         private val RECENT_LINKS_KEY = stringPreferencesKey("recent_links")
         private const val MAX_RECENT_LINKS = 30
+        const val BACKUP_FILE_NAME = "dalal_settings.json"
+        private const val BACKUP_RELATIVE_PATH = "Documents/Dalal"
+
+        private val backupDiskPath: String by lazy {
+            File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
+                "Dalal/$BACKUP_FILE_NAME"
+            ).absolutePath
+        }
     }
 
     enum class ThemeMode { SYSTEM, LIGHT, DARK }
@@ -71,14 +99,17 @@ class PreferencesRepository(private val context: Context) {
                 ThemeMode.DARK -> UiModeManager.MODE_NIGHT_YES
             }
         )
+        syncBackupToDocuments()
     }
 
     suspend fun toggleAdditionalApp(packageName: String) {
         togglePackageInSet(ADDITIONAL_APPS_KEY, packageName)
+        syncBackupToDocuments()
     }
 
     suspend fun toggleExcludedApp(packageName: String) {
         togglePackageInSet(EXCLUDED_APPS_KEY, packageName)
+        syncBackupToDocuments()
     }
 
     suspend fun saveAutoOpenRule(rule: AutoOpenRule) {
@@ -99,6 +130,7 @@ class PreferencesRepository(private val context: Context) {
             }
             prefs[AUTO_OPEN_RULES_KEY] = serializeRules(current)
         }
+        syncBackupToDocuments()
     }
 
     suspend fun removeAutoOpenRule(rule: AutoOpenRule) {
@@ -109,6 +141,7 @@ class PreferencesRepository(private val context: Context) {
             }
             prefs[AUTO_OPEN_RULES_KEY] = serializeRules(updated)
         }
+        syncBackupToDocuments()
     }
 
     suspend fun logLink(url: String) {
@@ -125,10 +158,11 @@ class PreferencesRepository(private val context: Context) {
             current.add(0, cleanUrl)
             prefs[RECENT_LINKS_KEY] = current.take(MAX_RECENT_LINKS).joinToString("\n")
         }
+        syncBackupToDocuments()
     }
 
     private fun recentLinkKey(url: String): String {
-        val domain = runCatching { android.net.Uri.parse(url) }
+        val domain = runCatching { Uri.parse(url) }
             .getOrNull()
             ?.let { AutoOpenRule.suggestDomain(it) }
             .orEmpty()
@@ -139,6 +173,7 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs.remove(RECENT_LINKS_KEY)
         }
+        syncBackupToDocuments()
     }
 
     private fun parseRules(raw: String): List<AutoOpenRule> {
@@ -171,5 +206,214 @@ class PreferencesRepository(private val context: Context) {
                 current + packageName
             }
         }
+    }
+
+    suspend fun exportToJson(): String = withContext(Dispatchers.IO) {
+        val prefs = context.dataStore.data.first()
+        val root = JSONObject()
+        root.put("version", 1)
+        root.put("themeMode", prefs[THEME_KEY] ?: "system")
+        root.put("additionalApps", JSONArray((prefs[ADDITIONAL_APPS_KEY] ?: emptySet()).sorted()))
+        root.put("excludedApps", JSONArray((prefs[EXCLUDED_APPS_KEY] ?: emptySet()).sorted()))
+
+        val rulesArray = JSONArray()
+        parseRules(prefs[AUTO_OPEN_RULES_KEY].orEmpty()).forEach { rule ->
+            rulesArray.put(
+                JSONObject().apply {
+                    put("matchType", rule.matchType.name)
+                    put("pattern", rule.pattern)
+                    put("packageName", rule.packageName)
+                }
+            )
+        }
+        root.put("autoOpenRules", rulesArray)
+
+        val linksArray = JSONArray()
+        prefs[RECENT_LINKS_KEY]
+            ?.lineSequence()
+            ?.filter { it.isNotBlank() }
+            ?.forEach { linksArray.put(it) }
+        root.put("recentLinks", linksArray)
+
+        root.toString(2)
+    }
+
+    suspend fun importFromJson(rawJson: String): Boolean = withContext(Dispatchers.IO) {
+        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return@withContext false
+
+        val themeStr = root.optString("themeMode", "system")
+        val theme = when (themeStr) {
+            "light" -> ThemeMode.LIGHT
+            "dark" -> ThemeMode.DARK
+            else -> ThemeMode.SYSTEM
+        }
+
+        val additional = parseJsonStringSet(root.optJSONArray("additionalApps"))
+        val excluded = parseJsonStringSet(root.optJSONArray("excludedApps"))
+
+        val rules = mutableListOf<AutoOpenRule>()
+        val rulesArray = root.optJSONArray("autoOpenRules")
+        if (rulesArray != null) {
+            for (i in 0 until rulesArray.length()) {
+                val obj = rulesArray.optJSONObject(i) ?: continue
+                val matchType = runCatching {
+                    LinkMatchType.valueOf(obj.optString("matchType"))
+                }.getOrNull() ?: continue
+                val pattern = obj.optString("pattern").trim()
+                val pkg = obj.optString("packageName").trim()
+                if (pattern.isNotEmpty() && pkg.isNotEmpty()) {
+                    rules.add(AutoOpenRule(pattern = pattern, matchType = matchType, packageName = pkg))
+                }
+            }
+        }
+
+        val links = mutableListOf<String>()
+        val linksArray = root.optJSONArray("recentLinks")
+        if (linksArray != null) {
+            for (i in 0 until linksArray.length()) {
+                val url = linksArray.optString(i).trim()
+                if (url.isNotEmpty()) links.add(url)
+            }
+        }
+
+        context.dataStore.edit { prefs ->
+            prefs[THEME_KEY] = when (theme) {
+                ThemeMode.SYSTEM -> "system"
+                ThemeMode.LIGHT -> "light"
+                ThemeMode.DARK -> "dark"
+            }
+            prefs[ADDITIONAL_APPS_KEY] = additional
+            prefs[EXCLUDED_APPS_KEY] = excluded
+            prefs[AUTO_OPEN_RULES_KEY] = serializeRules(rules)
+            if (links.isNotEmpty()) {
+                prefs[RECENT_LINKS_KEY] = links.take(MAX_RECENT_LINKS).joinToString("\n")
+            }
+        }
+
+        val uiModeManager = context.getSystemService(UiModeManager::class.java)
+        uiModeManager?.setApplicationNightMode(
+            when (theme) {
+                ThemeMode.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO
+                ThemeMode.LIGHT -> UiModeManager.MODE_NIGHT_NO
+                ThemeMode.DARK -> UiModeManager.MODE_NIGHT_YES
+            }
+        )
+        syncBackupToDocuments()
+        true
+    }
+
+    suspend fun exportToUri(uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val json = exportToJson()
+            context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                out.write(json.toByteArray(Charsets.UTF_8))
+            } ?: return@withContext false
+            true
+        }.getOrDefault(false)
+    }
+
+    suspend fun importFromUri(uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        val raw = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                input.bufferedReader(Charsets.UTF_8).readText()
+            }
+        }.getOrNull() ?: return@withContext false
+        importFromJson(raw)
+    }
+
+    suspend fun autoRestoreIfEmpty(): Boolean = withContext(Dispatchers.IO) {
+        val prefs = context.dataStore.data.first()
+        if (prefs.asMap().isNotEmpty()) return@withContext false
+
+        val jsonFromMediaStore = readBackupFromMediaStore()
+        if (jsonFromMediaStore != null && importFromJson(jsonFromMediaStore)) {
+            return@withContext true
+        }
+
+        val jsonFromShizuku = shizukuManager?.readFileAsync(backupDiskPath)
+        if (jsonFromShizuku != null && importFromJson(jsonFromShizuku)) {
+            return@withContext true
+        }
+
+        false
+    }
+
+    private fun readBackupFromMediaStore(): String? {
+        return runCatching {
+            val resolver = context.contentResolver
+            val collection = MediaStore.Files.getContentUri("external")
+            val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+            val selectionArgs = arrayOf(BACKUP_FILE_NAME, "$BACKUP_RELATIVE_PATH%")
+
+            val uri: Uri = resolver.query(
+                collection,
+                arrayOf(MediaStore.MediaColumns._ID),
+                selection,
+                selectionArgs,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID))
+                    ContentUris.withAppendedId(collection, id)
+                } else null
+            } ?: return@runCatching null
+
+            resolver.openInputStream(uri)?.use { input ->
+                input.bufferedReader(Charsets.UTF_8).readText()
+            }
+        }.getOrNull()
+    }
+
+    private suspend fun syncBackupToDocuments() = withContext(Dispatchers.IO) {
+        runCatching {
+            val json = exportToJson()
+            if (shizukuManager?.writeFileAsync(backupDiskPath, json) == true) {
+                return@runCatching
+            }
+
+            val resolver = context.contentResolver
+            val collection = MediaStore.Files.getContentUri("external")
+            val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+            val selectionArgs = arrayOf(BACKUP_FILE_NAME, "$BACKUP_RELATIVE_PATH%")
+
+            val existingUri: Uri? = resolver.query(
+                collection,
+                arrayOf(MediaStore.MediaColumns._ID),
+                selection,
+                selectionArgs,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID))
+                    ContentUris.withAppendedId(collection, id)
+                } else null
+            }
+
+            val targetUri = existingUri ?: resolver.insert(
+                collection,
+                ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, BACKUP_FILE_NAME)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
+                    put(
+                        MediaStore.MediaColumns.RELATIVE_PATH,
+                        "${Environment.DIRECTORY_DOCUMENTS}/Dalal"
+                    )
+                }
+            ) ?: return@runCatching
+
+            resolver.openOutputStream(targetUri, "wt")?.use { out ->
+                out.write(json.toByteArray(Charsets.UTF_8))
+            }
+        }
+    }
+
+    private fun parseJsonStringSet(array: JSONArray?): Set<String> {
+        if (array == null) return emptySet()
+        val result = mutableSetOf<String>()
+        for (i in 0 until array.length()) {
+            val item = array.optString(i).trim()
+            if (item.isNotEmpty()) result.add(item)
+        }
+        return result
     }
 }

@@ -32,43 +32,52 @@ class LinkRepository(private val context: Context) {
         targetApp: InstalledApp,
         resolvedComponent: ComponentName? = null
     ): DispatchResult {
-        val targetComponent = resolvedComponent ?: ComponentName(
-            targetApp.packageName,
-            targetApp.activityName
-        )
+        val targetComponent = resolvedComponent ?: targetApp.activityName
+            .takeIf { it.isNotBlank() }
+            ?.let { ComponentName(targetApp.packageName, it) }
 
-        val intent = when (incomingLink.originalAction) {
-            Intent.ACTION_SEND -> {
-                // Convert ACTION_SEND to ACTION_VIEW for the target
-                Intent(Intent.ACTION_VIEW).apply {
-                    data = incomingLink.uri
-                    component = targetComponent
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            data = incomingLink.uri
+            if (incomingLink.originalAction != Intent.ACTION_SEND) {
+                if (incomingLink.mimeType != null) {
+                    type = incomingLink.mimeType
                 }
+                incomingLink.categories.forEach { addCategory(it) }
             }
-            else -> {
-                Intent(Intent.ACTION_VIEW).apply {
-                    data = incomingLink.uri
-                    if (incomingLink.mimeType != null) {
-                        type = incomingLink.mimeType
-                    }
-                    component = targetComponent
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    // Preserve original categories
-                    incomingLink.categories.forEach { addCategory(it) }
-                }
+            if (targetComponent != null) {
+                component = targetComponent
+            } else {
+                `package` = targetApp.packageName
             }
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 
+        val targetLabel = targetComponent?.flattenToShortString() ?: targetApp.packageName
+
         return try {
-            context.startActivity(intent)
-            Log.i(TAG, "Successfully dispatched to ${targetComponent.flattenToShortString()}")
+            context.startActivity(viewIntent)
+            Log.i(TAG, "Successfully dispatched to $targetLabel")
             DispatchResult.Success
         } catch (e: ActivityNotFoundException) {
-            Log.e(TAG, "Activity not found: ${targetComponent.flattenToShortString()}", e)
+            if (targetComponent == null) {
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, incomingLink.uri.toString())
+                    `package` = targetApp.packageName
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                try {
+                    context.startActivity(sendIntent)
+                    Log.i(TAG, "Successfully dispatched ACTION_SEND to ${targetApp.packageName}")
+                    return DispatchResult.Success
+                } catch (_: ActivityNotFoundException) {
+                    // Fall through to report original error
+                }
+            }
+            Log.e(TAG, "Activity not found: $targetLabel", e)
             DispatchResult.Failure("Application activity not found: ${e.message}")
         } catch (e: SecurityException) {
-            Log.e(TAG, "Security error launching ${targetComponent.flattenToShortString()}", e)
+            Log.e(TAG, "Security error launching $targetLabel", e)
             DispatchResult.Failure("Permission denied: ${e.message}")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to dispatch link", e)

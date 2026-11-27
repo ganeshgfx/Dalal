@@ -12,8 +12,12 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import ganesh.gfx.dalal.domain.model.AutoOpenFileRule
 import ganesh.gfx.dalal.domain.model.AutoOpenRule
+import ganesh.gfx.dalal.domain.model.FileMatchType
+import ganesh.gfx.dalal.domain.model.IncomingFile
 import ganesh.gfx.dalal.domain.model.LinkMatchType
+import ganesh.gfx.dalal.domain.model.RecentFileEntry
 import ganesh.gfx.dalal.shizuku.ShizukuManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -40,8 +44,11 @@ class PreferencesRepository(private val context: Context) {
         private val ADDITIONAL_APPS_KEY = stringSetPreferencesKey("additional_apps")
         private val EXCLUDED_APPS_KEY = stringSetPreferencesKey("excluded_apps")
         private val AUTO_OPEN_RULES_KEY = stringPreferencesKey("auto_open_rules")
+        private val AUTO_OPEN_FILE_RULES_KEY = stringPreferencesKey("auto_open_file_rules")
         private val RECENT_LINKS_KEY = stringPreferencesKey("recent_links")
+        private val RECENT_FILES_KEY = stringPreferencesKey("recent_files")
         private const val MAX_RECENT_LINKS = 30
+        private const val MAX_RECENT_FILES = 30
         const val BACKUP_FILE_NAME = "dalal_settings.json"
         private const val BACKUP_RELATIVE_PATH = "Documents/Dalal"
 
@@ -75,12 +82,20 @@ class PreferencesRepository(private val context: Context) {
         parseRules(prefs[AUTO_OPEN_RULES_KEY].orEmpty())
     }
 
+    val autoOpenFileRules: Flow<List<AutoOpenFileRule>> = context.dataStore.data.map { prefs ->
+        parseFileRules(prefs[AUTO_OPEN_FILE_RULES_KEY].orEmpty())
+    }
+
     val recentLinks: Flow<List<String>> = context.dataStore.data.map { prefs ->
         prefs[RECENT_LINKS_KEY]
             ?.lineSequence()
             ?.filter { it.isNotBlank() }
             ?.toList()
             ?: emptyList()
+    }
+
+    val recentFiles: Flow<List<RecentFileEntry>> = context.dataStore.data.map { prefs ->
+        parseRecentFiles(prefs[RECENT_FILES_KEY].orEmpty())
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
@@ -176,6 +191,105 @@ class PreferencesRepository(private val context: Context) {
         syncBackupToDocuments()
     }
 
+    suspend fun saveAutoOpenFileRule(rule: AutoOpenFileRule) {
+        val rawPattern = rule.pattern.trim().replace("\t", "").replace("\n", "").replace("\r", "")
+        val cleanPattern = when (rule.matchType) {
+            FileMatchType.EXTENSION -> rawPattern.removePrefix(".").lowercase()
+            FileMatchType.MIME_TYPE -> rawPattern.lowercase()
+        }
+        if (cleanPattern.isEmpty()) return
+        val normalizedRule = rule.copy(pattern = cleanPattern)
+
+        context.dataStore.edit { prefs ->
+            val current = parseFileRules(prefs[AUTO_OPEN_FILE_RULES_KEY].orEmpty()).toMutableList()
+            val index = current.indexOfFirst {
+                it.matchType == normalizedRule.matchType &&
+                    it.pattern.equals(normalizedRule.pattern, ignoreCase = true)
+            }
+            if (index >= 0) {
+                current[index] = normalizedRule
+            } else {
+                current.add(0, normalizedRule)
+            }
+            prefs[AUTO_OPEN_FILE_RULES_KEY] = serializeFileRules(current)
+        }
+        syncBackupToDocuments()
+    }
+
+    suspend fun removeAutoOpenFileRule(rule: AutoOpenFileRule) {
+        context.dataStore.edit { prefs ->
+            val updated = parseFileRules(prefs[AUTO_OPEN_FILE_RULES_KEY].orEmpty()).filterNot {
+                it.matchType == rule.matchType &&
+                    it.pattern.equals(rule.pattern, ignoreCase = true)
+            }
+            prefs[AUTO_OPEN_FILE_RULES_KEY] = serializeFileRules(updated)
+        }
+        syncBackupToDocuments()
+    }
+
+    suspend fun logFile(file: IncomingFile) {
+        val ext = AutoOpenFileRule.suggestExtension(file).orEmpty()
+            .replace("\t", "").replace("\n", "").replace("\r", "")
+        val mime = file.mimeType.orEmpty().trim()
+            .replace("\t", "").replace("\n", "").replace("\r", "")
+        val name = file.displayName.orEmpty().trim()
+            .replace("\t", "").replace("\n", "").replace("\r", "")
+        val entry = RecentFileEntry(extension = ext, mimeType = mime, displayName = name)
+        if (entry.dedupKey.isEmpty()) return
+
+        context.dataStore.edit { prefs ->
+            val current = parseRecentFiles(prefs[RECENT_FILES_KEY].orEmpty())
+                .filterNot { it.dedupKey.equals(entry.dedupKey, ignoreCase = true) }
+                .toMutableList()
+            current.add(0, entry)
+            prefs[RECENT_FILES_KEY] = serializeRecentFiles(current.take(MAX_RECENT_FILES))
+        }
+        syncBackupToDocuments()
+    }
+
+    suspend fun clearRecentFiles() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(RECENT_FILES_KEY)
+        }
+        syncBackupToDocuments()
+    }
+
+    private fun parseFileRules(raw: String): List<AutoOpenFileRule> {
+        if (raw.isBlank()) return emptyList()
+        return raw.lineSequence().mapNotNull { line ->
+            val parts = line.split("\t")
+            if (parts.size != 3) return@mapNotNull null
+            val matchType = runCatching { FileMatchType.valueOf(parts[0]) }.getOrNull()
+                ?: return@mapNotNull null
+            val pattern = parts[1].trim()
+            val pkg = parts[2].trim()
+            if (pattern.isEmpty() || pkg.isEmpty()) return@mapNotNull null
+            AutoOpenFileRule(pattern = pattern, matchType = matchType, packageName = pkg)
+        }.toList()
+    }
+
+    private fun serializeFileRules(rules: List<AutoOpenFileRule>): String {
+        return rules.joinToString("\n") { "${it.matchType.name}\t${it.pattern}\t${it.packageName}" }
+    }
+
+    private fun parseRecentFiles(raw: String): List<RecentFileEntry> {
+        if (raw.isBlank()) return emptyList()
+        return raw.lineSequence().mapNotNull { line ->
+            val parts = line.split("\t")
+            if (parts.size != 3) return@mapNotNull null
+            val entry = RecentFileEntry(
+                extension = parts[0].trim(),
+                mimeType = parts[1].trim(),
+                displayName = parts[2].trim()
+            )
+            if (entry.dedupKey.isEmpty()) null else entry
+        }.toList()
+    }
+
+    private fun serializeRecentFiles(entries: List<RecentFileEntry>): String {
+        return entries.joinToString("\n") { "${it.extension}\t${it.mimeType}\t${it.displayName}" }
+    }
+
     private fun parseRules(raw: String): List<AutoOpenRule> {
         if (raw.isBlank()) return emptyList()
         return raw.lineSequence().mapNotNull { line ->
@@ -228,12 +342,36 @@ class PreferencesRepository(private val context: Context) {
         }
         root.put("autoOpenRules", rulesArray)
 
+        val fileRulesArray = JSONArray()
+        parseFileRules(prefs[AUTO_OPEN_FILE_RULES_KEY].orEmpty()).forEach { rule ->
+            fileRulesArray.put(
+                JSONObject().apply {
+                    put("matchType", rule.matchType.name)
+                    put("pattern", rule.pattern)
+                    put("packageName", rule.packageName)
+                }
+            )
+        }
+        root.put("autoOpenFileRules", fileRulesArray)
+
         val linksArray = JSONArray()
         prefs[RECENT_LINKS_KEY]
             ?.lineSequence()
             ?.filter { it.isNotBlank() }
             ?.forEach { linksArray.put(it) }
         root.put("recentLinks", linksArray)
+
+        val filesArray = JSONArray()
+        parseRecentFiles(prefs[RECENT_FILES_KEY].orEmpty()).forEach { entry ->
+            filesArray.put(
+                JSONObject().apply {
+                    put("extension", entry.extension)
+                    put("mimeType", entry.mimeType)
+                    put("displayName", entry.displayName)
+                }
+            )
+        }
+        root.put("recentFiles", filesArray)
 
         root.toString(2)
     }
@@ -276,6 +414,36 @@ class PreferencesRepository(private val context: Context) {
             }
         }
 
+        val fileRules = mutableListOf<AutoOpenFileRule>()
+        val fileRulesArray = root.optJSONArray("autoOpenFileRules")
+        if (fileRulesArray != null) {
+            for (i in 0 until fileRulesArray.length()) {
+                val obj = fileRulesArray.optJSONObject(i) ?: continue
+                val matchType = runCatching {
+                    FileMatchType.valueOf(obj.optString("matchType"))
+                }.getOrNull() ?: continue
+                val pattern = obj.optString("pattern").trim()
+                val pkg = obj.optString("packageName").trim()
+                if (pattern.isNotEmpty() && pkg.isNotEmpty()) {
+                    fileRules.add(AutoOpenFileRule(pattern = pattern, matchType = matchType, packageName = pkg))
+                }
+            }
+        }
+
+        val recentFileEntries = mutableListOf<RecentFileEntry>()
+        val filesArray = root.optJSONArray("recentFiles")
+        if (filesArray != null) {
+            for (i in 0 until filesArray.length()) {
+                val obj = filesArray.optJSONObject(i) ?: continue
+                val entry = RecentFileEntry(
+                    extension = obj.optString("extension").trim(),
+                    mimeType = obj.optString("mimeType").trim(),
+                    displayName = obj.optString("displayName").trim()
+                )
+                if (entry.dedupKey.isNotEmpty()) recentFileEntries.add(entry)
+            }
+        }
+
         context.dataStore.edit { prefs ->
             prefs[THEME_KEY] = when (theme) {
                 ThemeMode.SYSTEM -> "system"
@@ -285,8 +453,12 @@ class PreferencesRepository(private val context: Context) {
             prefs[ADDITIONAL_APPS_KEY] = additional
             prefs[EXCLUDED_APPS_KEY] = excluded
             prefs[AUTO_OPEN_RULES_KEY] = serializeRules(rules)
+            prefs[AUTO_OPEN_FILE_RULES_KEY] = serializeFileRules(fileRules)
             if (links.isNotEmpty()) {
                 prefs[RECENT_LINKS_KEY] = links.take(MAX_RECENT_LINKS).joinToString("\n")
+            }
+            if (recentFileEntries.isNotEmpty()) {
+                prefs[RECENT_FILES_KEY] = serializeRecentFiles(recentFileEntries.take(MAX_RECENT_FILES))
             }
         }
 

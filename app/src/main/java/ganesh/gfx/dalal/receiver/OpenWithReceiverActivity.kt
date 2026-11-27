@@ -62,7 +62,7 @@ class OpenWithReceiverActivity : ComponentActivity() {
                 OpenWithScreen(
                     viewModel = viewModel,
                     incomingFile = activeFile,
-                    onDismiss = { finish() }
+                    onDismiss = { finishAndRemoveTask() }
                 )
             }
         }

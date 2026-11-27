@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import ganesh.gfx.dalal.data.PreferencesRepository
 import ganesh.gfx.dalal.ui.screens.AdditionalAppsScreen
+import ganesh.gfx.dalal.ui.screens.AutoOpenFilesScreen
 import ganesh.gfx.dalal.ui.screens.AutoOpenLinksScreen
 import ganesh.gfx.dalal.ui.screens.ExcludedAppsScreen
 import ganesh.gfx.dalal.ui.screens.SettingsScreen
@@ -27,6 +28,7 @@ private enum class MainRoute {
     SETUP,
     SETTINGS,
     AUTO_OPEN_LINKS,
+    AUTO_OPEN_FILES,
     ADDITIONAL_APPS,
     EXCLUDED_APPS
 }
@@ -68,6 +70,7 @@ class MainActivity : ComponentActivity() {
                         SettingsScreen(
                             viewModel = viewModel,
                             onNavigateToAutoOpen = { currentRoute = MainRoute.AUTO_OPEN_LINKS },
+                            onNavigateToAutoOpenFiles = { currentRoute = MainRoute.AUTO_OPEN_FILES },
                             onNavigateToAdditionalApps = { currentRoute = MainRoute.ADDITIONAL_APPS },
                             onNavigateToExcludedApps = { currentRoute = MainRoute.EXCLUDED_APPS },
                             onBack = { currentRoute = MainRoute.SETUP }
@@ -75,6 +78,12 @@ class MainActivity : ComponentActivity() {
                     }
                     MainRoute.AUTO_OPEN_LINKS -> {
                         AutoOpenLinksScreen(
+                            viewModel = viewModel,
+                            onBack = { currentRoute = MainRoute.SETTINGS }
+                        )
+                    }
+                    MainRoute.AUTO_OPEN_FILES -> {
+                        AutoOpenFilesScreen(
                             viewModel = viewModel,
                             onBack = { currentRoute = MainRoute.SETTINGS }
                         )

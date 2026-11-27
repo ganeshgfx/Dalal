@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Error
 import androidx.compose.material.icons.outlined.Info
@@ -54,6 +55,7 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
     viewModel: DispatcherViewModel,
     onNavigateToAutoOpen: () -> Unit,
+    onNavigateToAutoOpenFiles: () -> Unit,
     onNavigateToAdditionalApps: () -> Unit,
     onNavigateToExcludedApps: () -> Unit,
     onBack: () -> Unit
@@ -71,6 +73,9 @@ fun SettingsScreen(
         initial = emptySet()
     )
     val autoOpenRules by viewModel.preferencesRepository.autoOpenRules.collectAsState(
+        initial = emptyList()
+    )
+    val autoOpenFileRules by viewModel.preferencesRepository.autoOpenFileRules.collectAsState(
         initial = emptyList()
     )
     val scope = rememberCoroutineScope()
@@ -249,6 +254,29 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onNavigateToAutoOpen)
+            )
+
+            ListItem(
+                headlineContent = { Text("Auto-Open Files") },
+                supportingContent = {
+                    val count = autoOpenFileRules.size
+                    Text(
+                        if (count == 0) {
+                            "Set default app for specific extensions or MIME types"
+                        } else {
+                            "$count ${if (count == 1) "rule" else "rules"} configured"
+                        }
+                    )
+                },
+                leadingContent = {
+                    Icon(Icons.Outlined.Description, contentDescription = null)
+                },
+                trailingContent = {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onNavigateToAutoOpenFiles)
             )
 
             ListItem(

@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,31 +74,33 @@ fun OpenWithScreen(
     val uiState by viewModel.uiState.collectAsState()
     val mode by viewModel.mode.collectAsState()
     val showAllApps by viewModel.showAllApps.collectAsState()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-    val gridState = rememberLazyGridState()
     val view = LocalView.current
 
-    LaunchedEffect(sheetState) {
-        snapshotFlow { sheetState.currentValue }
-            .distinctUntilChanged()
-            .drop(1)
-            .collect { value ->
-                if (value == SheetValue.Expanded || value == SheetValue.PartiallyExpanded) {
-                    view.performHapticFeedback(HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE)
+    key(incomingFile) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+        val gridState = rememberLazyGridState()
+
+        LaunchedEffect(sheetState) {
+            snapshotFlow { sheetState.currentValue }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { value ->
+                    if (value == SheetValue.Expanded || value == SheetValue.PartiallyExpanded) {
+                        view.performHapticFeedback(HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE)
+                    }
                 }
-            }
-    }
+        }
 
-    LaunchedEffect(gridState) {
-        snapshotFlow { gridState.firstVisibleItemIndex }
-            .distinctUntilChanged()
-            .drop(1)
-            .collect {
-                view.performHapticFeedback(HapticFeedbackConstants.SEGMENT_FREQUENT_TICK)
-            }
-    }
+        LaunchedEffect(gridState) {
+            snapshotFlow { gridState.firstVisibleItemIndex }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    view.performHapticFeedback(HapticFeedbackConstants.SEGMENT_FREQUENT_TICK)
+                }
+        }
 
-    ModalBottomSheet(
+        ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         dragHandle = { BottomSheetDefaults.DragHandle() },
@@ -263,6 +266,7 @@ fun OpenWithScreen(
                 }
             }
         }
+    }
     }
 }
 

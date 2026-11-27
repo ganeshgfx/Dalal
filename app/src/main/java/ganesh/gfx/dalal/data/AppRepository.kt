@@ -315,19 +315,37 @@ class AppRepository(
         }
 
     /**
-     * Find a specific package's handler for a URI (used by auto-open rules).
+     * Find a specific package's handler for a URI (used by auto-open link rules).
      */
     suspend fun findHandlerForPackage(
         uri: Uri,
         mimeType: String? = null,
         packageName: String
-    ): InstalledApp? = withContext(Dispatchers.IO) {
+    ): InstalledApp? {
         val intent = Intent(Intent.ACTION_VIEW).apply {
             data = uri
             if (mimeType != null) type = mimeType
             `package` = packageName
         }
+        return findHandlerForIntent(intent, packageName)
+    }
 
+    /**
+     * Find a specific package's handler for a file (used by auto-open file rules).
+     */
+    suspend fun findFileHandlerForPackage(
+        file: IncomingFile,
+        mode: OpenWithMode,
+        packageName: String
+    ): InstalledApp? {
+        val intent = buildFileIntent(file, mode, packageName)
+        return findHandlerForIntent(intent, packageName)
+    }
+
+    private suspend fun findHandlerForIntent(
+        intent: Intent,
+        packageName: String
+    ): InstalledApp? = withContext(Dispatchers.IO) {
         val resolveInfos = try {
             pm.queryIntentActivities(intent, PackageManager.MATCH_DISABLED_COMPONENTS)
         } catch (e: Exception) {

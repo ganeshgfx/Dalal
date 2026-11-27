@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import ganesh.gfx.dalal.data.AppRepository
 import ganesh.gfx.dalal.data.LinkRepository
 import ganesh.gfx.dalal.data.PreferencesRepository
+import ganesh.gfx.dalal.domain.model.AutoOpenFileRule
 import ganesh.gfx.dalal.domain.model.IncomingFile
 import ganesh.gfx.dalal.domain.model.InstalledApp
 import ganesh.gfx.dalal.domain.model.OpenWithMode
@@ -93,6 +94,9 @@ class OpenWithViewModel(application: Application) : AndroidViewModel(application
         currentFile = file
         _showAllApps.value = false
         _mode.value = if (file.isMultiple) OpenWithMode.SHARE else OpenWithMode.OPEN
+        viewModelScope.launch(Dispatchers.IO) {
+            preferencesRepository.logFile(file)
+        }
         discoverApps()
     }
 
@@ -121,6 +125,22 @@ class OpenWithViewModel(application: Application) : AndroidViewModel(application
         _uiState.value = UiState.Loading
 
         viewModelScope.launch {
+            if (!includeAll && currentMode == OpenWithMode.OPEN && !file.isMultiple) {
+                val rules = preferencesRepository.autoOpenFileRules.first()
+                val matchedRule = AutoOpenFileRule.findBestMatch(file, rules)
+                if (matchedRule != null) {
+                    val targetApp = appRepository.findFileHandlerForPackage(
+                        file = file,
+                        mode = currentMode,
+                        packageName = matchedRule.packageName
+                    )
+                    if (targetApp != null) {
+                        selectApp(targetApp)
+                        return@launch
+                    }
+                }
+            }
+
             val additionalPackages = preferencesRepository.additionalApps.first()
             val excludedPackages = preferencesRepository.excludedApps.first()
             val apps = withContext(Dispatchers.IO) {

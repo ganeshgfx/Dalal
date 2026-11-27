@@ -99,6 +99,29 @@ Requires Android Studio Ladybug or later, SDK 37.
 
 ---
 
+## Releasing
+
+Releases are published to GitHub via [`scripts/release.sh`](scripts/release.sh).
+
+**Prerequisites:**
+- [`gh` CLI](https://cli.github.com/) installed and authenticated (`gh auth login`)
+- `keystore.properties` in the repo root with valid signing config
+
+**Run:**
+```bash
+./scripts/release.sh v1.0.0 "Initial release"
+```
+
+The script will:
+1. Build a signed release APK via `./gradlew assembleRelease`
+2. Create and push a git tag
+3. Auto-generate release notes from commits since the last tag
+4. Upload the APK to a new GitHub Release
+
+Pre-built APKs are available on the [Releases page](../../releases).
+
+---
+
 ## Contributing
 
 PRs welcome. Open an issue first for non-trivial changes.

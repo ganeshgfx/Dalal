@@ -15,10 +15,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import ganesh.gfx.dalal.data.PreferencesRepository
+import ganesh.gfx.dalal.ui.screens.AdditionalAppsScreen
+import ganesh.gfx.dalal.ui.screens.AutoOpenLinksScreen
+import ganesh.gfx.dalal.ui.screens.ExcludedAppsScreen
 import ganesh.gfx.dalal.ui.screens.SettingsScreen
 import ganesh.gfx.dalal.ui.screens.SetupScreen
 import ganesh.gfx.dalal.ui.theme.DalalTheme
 import ganesh.gfx.dalal.ui.viewmodel.DispatcherViewModel
+
+private enum class MainRoute {
+    SETUP,
+    SETTINGS,
+    AUTO_OPEN_LINKS,
+    ADDITIONAL_APPS,
+    EXCLUDED_APPS
+}
 
 class MainActivity : ComponentActivity() {
 
@@ -42,18 +53,42 @@ class MainActivity : ComponentActivity() {
                 PreferencesRepository.ThemeMode.DARK -> true
             }
             DalalTheme(darkTheme = darkTheme) {
-                var showSettings by rememberSaveable { mutableStateOf(false) }
+                var currentRoute by rememberSaveable { mutableStateOf(MainRoute.SETUP) }
 
-                if (showSettings) {
-                    SettingsScreen(
-                        viewModel = viewModel,
-                        onBack = { showSettings = false }
-                    )
-                } else {
-                    Scaffold(modifier = Modifier.fillMaxSize()) { _ ->
-                        SetupScreen(
+                when (currentRoute) {
+                    MainRoute.SETUP -> {
+                        Scaffold(modifier = Modifier.fillMaxSize()) { _ ->
+                            SetupScreen(
+                                viewModel = viewModel,
+                                onNavigateToSettings = { currentRoute = MainRoute.SETTINGS }
+                            )
+                        }
+                    }
+                    MainRoute.SETTINGS -> {
+                        SettingsScreen(
                             viewModel = viewModel,
-                            onNavigateToSettings = { showSettings = true }
+                            onNavigateToAutoOpen = { currentRoute = MainRoute.AUTO_OPEN_LINKS },
+                            onNavigateToAdditionalApps = { currentRoute = MainRoute.ADDITIONAL_APPS },
+                            onNavigateToExcludedApps = { currentRoute = MainRoute.EXCLUDED_APPS },
+                            onBack = { currentRoute = MainRoute.SETUP }
+                        )
+                    }
+                    MainRoute.AUTO_OPEN_LINKS -> {
+                        AutoOpenLinksScreen(
+                            viewModel = viewModel,
+                            onBack = { currentRoute = MainRoute.SETTINGS }
+                        )
+                    }
+                    MainRoute.ADDITIONAL_APPS -> {
+                        AdditionalAppsScreen(
+                            viewModel = viewModel,
+                            onBack = { currentRoute = MainRoute.SETTINGS }
+                        )
+                    }
+                    MainRoute.EXCLUDED_APPS -> {
+                        ExcludedAppsScreen(
+                            viewModel = viewModel,
+                            onBack = { currentRoute = MainRoute.SETTINGS }
                         )
                     }
                 }

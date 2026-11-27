@@ -114,16 +114,25 @@ class PreferencesRepository(private val context: Context) {
     suspend fun logLink(url: String) {
         val cleanUrl = url.trim().replace("\n", "").replace("\r", "")
         if (cleanUrl.isEmpty()) return
+        val newKey = recentLinkKey(cleanUrl)
 
         context.dataStore.edit { prefs ->
             val current = prefs[RECENT_LINKS_KEY]
                 ?.lineSequence()
-                ?.filter { it.isNotBlank() && it != cleanUrl }
+                ?.filter { it.isNotBlank() && recentLinkKey(it) != newKey }
                 ?.toMutableList()
                 ?: mutableListOf()
             current.add(0, cleanUrl)
             prefs[RECENT_LINKS_KEY] = current.take(MAX_RECENT_LINKS).joinToString("\n")
         }
+    }
+
+    private fun recentLinkKey(url: String): String {
+        val domain = runCatching { android.net.Uri.parse(url) }
+            .getOrNull()
+            ?.let { AutoOpenRule.suggestDomain(it) }
+            .orEmpty()
+        return domain.ifEmpty { url }
     }
 
     suspend fun clearRecentLinks() {

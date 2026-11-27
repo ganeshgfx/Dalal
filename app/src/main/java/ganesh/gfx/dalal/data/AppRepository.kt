@@ -104,6 +104,42 @@ class AppRepository(
             }
         }
 
+        // For pinned (additional) packages not found via queryIntentActivities
+        // (e.g. disabled apps whose deep-link filters Android strips from resolve results),
+        // explicitly query each one with a package-scoped intent so they always appear.
+        val pinnedNotSeen = additionalPackages.filter { it !in seenPackages && it !in excludedPackages }
+        for (pkg in pinnedNotSeen) {
+            val scopedIntent = Intent(Intent.ACTION_VIEW).apply {
+                data = uri
+                `package` = pkg
+            }
+            val infos = try {
+                pm.queryIntentActivities(scopedIntent, PackageManager.MATCH_DISABLED_COMPONENTS)
+            } catch (_: Exception) { emptyList() }
+
+            val activityInfo = infos.firstOrNull { it.activityInfo?.exported == true }?.activityInfo
+            val appInfo = activityInfo?.applicationInfo ?: try {
+                pm.getApplicationInfo(pkg, PackageManager.MATCH_DISABLED_COMPONENTS)
+            } catch (_: PackageManager.NameNotFoundException) { continue }
+
+            val enabledState = if (appInfo.enabled) {
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            } else {
+                pm.getApplicationEnabledSetting(pkg)
+            }
+
+            seenPackages.add(pkg)
+            candidates.add(
+                CandidateApp(
+                    packageName = pkg,
+                    activityName = activityInfo?.name ?: "",
+                    appInfo = appInfo,
+                    isEnabled = appInfo.enabled,
+                    enabledState = enabledState
+                )
+            )
+        }
+
         coroutineScope {
             candidates.map { candidate ->
                 async {
@@ -137,18 +173,39 @@ class AppRepository(
     }
 
     /**
-     * List launchable/user applications (optionally including disabled apps)
-     * so the user can pick apps in Settings.
+     * List launchable/user applications (optionally including disabled apps and
+     * non-launchable web link handlers) so the user can pick apps in Settings.
      */
-    suspend fun getEnabledApps(includeDisabled: Boolean = false): List<InstalledApp> =
+    suspend fun getEnabledApps(
+        includeDisabled: Boolean = false,
+        includeLinkHandlers: Boolean = false
+    ): List<InstalledApp> =
         withContext(Dispatchers.IO) {
             try {
                 val flags = if (includeDisabled) PackageManager.MATCH_DISABLED_COMPONENTS else 0
+                val linkHandlerPackages: Set<String> = if (includeLinkHandlers) {
+                    val viewFlags = PackageManager.MATCH_DISABLED_COMPONENTS
+                    val httpsHandlers = pm.queryIntentActivities(
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")),
+                        viewFlags
+                    )
+                    val httpHandlers = pm.queryIntentActivities(
+                        Intent(Intent.ACTION_VIEW, Uri.parse("http://example.com")),
+                        viewFlags
+                    )
+                    (httpsHandlers + httpHandlers)
+                        .mapNotNull { it.activityInfo?.takeIf { info -> info.exported }?.packageName }
+                        .toSet()
+                } else {
+                    emptySet()
+                }
+
                 val installedApps = pm.getInstalledApplications(flags)
                     .mapNotNull { appInfo ->
                         if (appInfo.packageName == "ganesh.gfx.dalal") return@mapNotNull null
                         if (appInfo.enabled) {
-                            if (pm.getLaunchIntentForPackage(appInfo.packageName) == null) {
+                            val isLaunchable = pm.getLaunchIntentForPackage(appInfo.packageName) != null
+                            if (!isLaunchable && appInfo.packageName !in linkHandlerPackages) {
                                 return@mapNotNull null
                             }
                             appInfo to PackageManager.COMPONENT_ENABLED_STATE_ENABLED

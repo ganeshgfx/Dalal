@@ -1,0 +1,241 @@
+package ganesh.gfx.dalal.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import ganesh.gfx.dalal.domain.model.InstalledApp
+import ganesh.gfx.dalal.ui.viewmodel.DispatcherViewModel
+import kotlinx.coroutines.launch
+
+@Composable
+fun AdditionalAppsScreen(
+    viewModel: DispatcherViewModel,
+    onBack: () -> Unit
+) {
+    val selectedPackages by viewModel.preferencesRepository.additionalApps.collectAsState(
+        initial = emptySet()
+    )
+    val scope = rememberCoroutineScope()
+
+    AppPickerScreen(
+        title = "Additional Enabled Apps",
+        description = "Selected apps appear in the link sheet only if they support the opened link.",
+        emptyText = "No matching enabled apps",
+        selectedPackages = selectedPackages,
+        loadApps = { viewModel.appRepository.getEnabledApps() },
+        onToggleApp = { pkg ->
+            scope.launch {
+                viewModel.preferencesRepository.toggleAdditionalApp(pkg)
+            }
+        },
+        onBack = onBack
+    )
+}
+
+@Composable
+fun ExcludedAppsScreen(
+    viewModel: DispatcherViewModel,
+    onBack: () -> Unit
+) {
+    val selectedPackages by viewModel.preferencesRepository.excludedApps.collectAsState(
+        initial = emptySet()
+    )
+    val scope = rememberCoroutineScope()
+
+    AppPickerScreen(
+        title = "Excluded Apps",
+        description = "Selected apps are hidden from the link sheet even if they support the link.",
+        emptyText = "No matching apps",
+        selectedPackages = selectedPackages,
+        loadApps = { viewModel.appRepository.getEnabledApps(includeDisabled = true, includeLinkHandlers = true) },
+        onToggleApp = { pkg ->
+            scope.launch {
+                viewModel.preferencesRepository.toggleExcludedApp(pkg)
+            }
+        },
+        onBack = onBack
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AppPickerScreen(
+    title: String,
+    description: String,
+    emptyText: String,
+    selectedPackages: Set<String>,
+    loadApps: suspend () -> List<InstalledApp>,
+    onToggleApp: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    BackHandler(onBack = onBack)
+
+    var apps by remember { mutableStateOf<List<InstalledApp>?>(null) }
+    var query by remember { mutableStateOf("") }
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+
+    LaunchedEffect(Unit) {
+        apps = loadApps()
+    }
+
+    val filteredApps = remember(apps, query, selectedPackages) {
+        val list = apps ?: return@remember emptyList()
+        val matching = if (query.isBlank()) {
+            list
+        } else {
+            list.filter {
+                it.appName.contains(query, ignoreCase = true) ||
+                    it.packageName.contains(query, ignoreCase = true)
+            }
+        }
+        matching.sortedWith(
+            compareByDescending<InstalledApp> { it.packageName in selectedPackages }
+                .thenBy { it.appName.lowercase() }
+        )
+    }
+
+    Scaffold(
+        topBar = {
+            LargeTopAppBar(
+                title = { Text(title) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                scrollBehavior = scrollBehavior
+            )
+        },
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Search apps") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                singleLine = true,
+                shape = MaterialTheme.shapes.large,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+
+            if (apps == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator()
+                }
+            } else if (filteredApps.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = emptyText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    items(filteredApps, key = { it.packageName }) { app ->
+                        val isSelected = app.packageName in selectedPackages
+                        ListItem(
+                            headlineContent = {
+                                Text(
+                                    text = app.appName,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            supportingContent = {
+                                Text(
+                                    text = app.packageName,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            leadingContent = {
+                                val icon = app.icon
+                                if (icon != null) {
+                                    Image(
+                                        bitmap = icon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(40.dp)
+                                    )
+                                }
+                            },
+                            trailingContent = {
+                                Checkbox(
+                                    checked = isSelected,
+                                    onCheckedChange = { onToggleApp(app.packageName) }
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleApp(app.packageName) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

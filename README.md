@@ -109,8 +109,9 @@ Releases are published to GitHub via [`scripts/release.sh`](scripts/release.sh).
 
 **Run:**
 ```bash
-./scripts/release.sh v1.0.0 "Initial release"
+./scripts/release.sh "Initial release"
 ```
+(Reads `versionName` from `app/build.gradle.kts` for the git tag.)
 
 The script will:
 1. Build a signed release APK via `./gradlew assembleRelease`

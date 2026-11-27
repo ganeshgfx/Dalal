@@ -1,0 +1,20 @@
+Dalal is an Android link dispatcher that intercepts http/https URLs and lets you choose which app opens them, including apps that are currently disabled.
+
+Android only shows enabled apps in the system share and open-with sheet. If you keep browsers or link-handler apps disabled to save battery and resources, Dalal surfaces them anyway, enables the chosen app on the fly via Shizuku, dispatches the link, and lets you move on.
+
+Features:
+- Intercepts links via ACTION_VIEW (http/https) and ACTION_SEND (shared text)
+- Lists disabled apps using PackageManager MATCH_DISABLED_COMPONENTS
+- Enables disabled apps on demand through a Shizuku UserService
+- Auto-open rules per domain or URL pattern to skip the picker
+- Pin additional apps or exclude unwanted apps from the sheet
+- Toggle to show all supported apps
+- Material 3 Compose bottom-sheet UI with adaptive light/dark/system themes
+
+Requirements:
+- Android 15+ (API 35)
+- Shizuku installed and running (ADB or root mode)
+
+Privacy:
+- No internet permission, no analytics, no tracking, no ads.
+- Uses QUERY_ALL_PACKAGES solely to discover disabled link-handling apps on device.

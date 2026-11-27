@@ -1,0 +1,1 @@
+Open links in any app, including disabled ones, using Shizuku.

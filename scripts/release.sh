@@ -2,11 +2,11 @@
 # release.sh — build and publish a GitHub release for Dalal
 #
 # Usage:
-#   ./scripts/release.sh [TAG] [TITLE]
+#   ./scripts/release.sh [TITLE]
 #
 # Examples:
-#   ./scripts/release.sh v1.0.0
-#   ./scripts/release.sh v1.1.0 "Better auto-open rules"
+#   ./scripts/release.sh
+#   ./scripts/release.sh "Better auto-open rules"
 #
 # Requirements:
 #   - gh (GitHub CLI) authenticated: gh auth login
@@ -23,23 +23,21 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
-# ── Args ──────────────────────────────────────────────────────────────────────
-TAG="${1:-}"
-TITLE="${2:-}"
-
-if [[ -z "$TAG" ]]; then
-    echo "Usage: $0 <tag> [title]"
-    echo "  e.g. $0 v1.0.0 \"Initial release\""
+# ── Version & Args ────────────────────────────────────────────────────────────
+VERSION_NAME=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -1)
+if [[ -z "$VERSION_NAME" ]]; then
+    echo "ERROR: Could not read versionName from app/build.gradle.kts"
     exit 1
 fi
 
-# Normalise tag: add leading 'v' if missing
-if [[ "$TAG" != v* ]]; then
-    TAG="v${TAG}"
-fi
+TAG="v${VERSION_NAME#v}"
 
-# Default title is the tag name
-TITLE="${TITLE:-$TAG}"
+# Support ./scripts/release.sh "Title" (or legacy ./scripts/release.sh <ignored> "Title")
+if [[ $# -ge 2 ]]; then
+    TITLE="$2"
+else
+    TITLE="${1:-$TAG}"
+fi
 
 # ── Preflight checks ──────────────────────────────────────────────────────────
 command -v gh >/dev/null 2>&1 || { echo "ERROR: 'gh' CLI not found. Install from https://cli.github.com/"; exit 1; }

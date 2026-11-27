@@ -1,0 +1,3 @@
+- Prepare build configuration and Fastlane metadata for F-Droid
+- Make release signing optional when keystore.properties is absent
+- Disable Gradle dependency metadata block in APK/bundle

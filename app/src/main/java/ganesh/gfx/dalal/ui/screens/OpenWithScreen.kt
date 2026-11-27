@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import ganesh.gfx.dalal.domain.model.IncomingFile
 import ganesh.gfx.dalal.domain.model.OpenWithMode
 import ganesh.gfx.dalal.ui.components.AppGridItem
+import ganesh.gfx.dalal.ui.components.AutoOpeningOverlay
 import ganesh.gfx.dalal.ui.components.LoadingIndicator
 import ganesh.gfx.dalal.ui.components.ShowAllAppsGridItem
 import ganesh.gfx.dalal.ui.viewmodel.OpenWithViewModel
@@ -100,6 +101,17 @@ fun OpenWithScreen(
                 }
         }
 
+        when (val currentState = uiState) {
+            is OpenWithViewModel.UiState.CheckingRule -> Unit
+            is OpenWithViewModel.UiState.AutoOpening -> {
+                AutoOpeningOverlay(app = currentState.app)
+            }
+            is OpenWithViewModel.UiState.LaunchSuccess -> {
+                LaunchedEffect(Unit) {
+                    onDismiss()
+                }
+            }
+            else -> {
         ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -138,6 +150,8 @@ fun OpenWithScreen(
                 label = "open_with_content"
             ) { state ->
                 when (state) {
+                    is OpenWithViewModel.UiState.CheckingRule,
+                    is OpenWithViewModel.UiState.AutoOpening -> Unit
                     is OpenWithViewModel.UiState.Loading -> {
                         Box(
                             modifier = Modifier
@@ -267,6 +281,8 @@ fun OpenWithScreen(
             }
         }
     }
+            }
+        }
     }
 }
 

@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import ganesh.gfx.dalal.domain.model.IncomingLink
 import ganesh.gfx.dalal.ui.components.AppGridItem
+import ganesh.gfx.dalal.ui.components.AutoOpeningOverlay
 import ganesh.gfx.dalal.ui.components.LoadingIndicator
 import ganesh.gfx.dalal.ui.components.ShowAllAppsGridItem
 import ganesh.gfx.dalal.ui.viewmodel.DispatcherViewModel
@@ -86,30 +87,43 @@ fun DispatcherScreen(
             }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        dragHandle = { BottomSheetDefaults.DragHandle() },
-        scrimColor = Color.Transparent,
-        contentWindowInsets = { WindowInsets(0) }
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = 16.dp)
-        ) {
-            AnimatedContent(
-                targetState = uiState,
-                transitionSpec = {
-                    (fadeIn(animationSpec = tween(150)) togetherWith
-                        fadeOut(animationSpec = tween(100)))
-                        .using(null)
-                },
-                label = "dispatcher_content"
-            ) { state ->
-                when (state) {
-                    is DispatcherViewModel.UiState.Loading -> {
+    when (val currentState = uiState) {
+        is DispatcherViewModel.UiState.CheckingRule -> Unit
+        is DispatcherViewModel.UiState.AutoOpening -> {
+            AutoOpeningOverlay(app = currentState.app)
+        }
+        is DispatcherViewModel.UiState.LaunchSuccess -> {
+            LaunchedEffect(Unit) {
+                onDismiss()
+            }
+        }
+        else -> {
+            ModalBottomSheet(
+                onDismissRequest = onDismiss,
+                sheetState = sheetState,
+                dragHandle = { BottomSheetDefaults.DragHandle() },
+                scrimColor = Color.Transparent,
+                contentWindowInsets = { WindowInsets(0) }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(horizontal = 16.dp)
+                ) {
+                    AnimatedContent(
+                        targetState = uiState,
+                        transitionSpec = {
+                            (fadeIn(animationSpec = tween(150)) togetherWith
+                                fadeOut(animationSpec = tween(100)))
+                                .using(null)
+                        },
+                        label = "dispatcher_content"
+                    ) { state ->
+                        when (state) {
+                            is DispatcherViewModel.UiState.CheckingRule,
+                            is DispatcherViewModel.UiState.AutoOpening -> Unit
+                            is DispatcherViewModel.UiState.Loading -> {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -236,6 +250,8 @@ fun DispatcherScreen(
                     }
                 }
             }
+        }
+    }
         }
     }
 }

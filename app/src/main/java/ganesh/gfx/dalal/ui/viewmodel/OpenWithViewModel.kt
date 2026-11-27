@@ -32,6 +32,8 @@ class OpenWithViewModel(application: Application) : AndroidViewModel(application
     val shizukuManager = ShizukuManager(application.packageManager)
 
     sealed class UiState {
+        data object CheckingRule : UiState()
+        data class AutoOpening(val app: InstalledApp) : UiState()
         data object Loading : UiState()
         data class AppsFound(val apps: List<InstalledApp>) : UiState()
         data object NoAppsFound : UiState()
@@ -40,7 +42,7 @@ class OpenWithViewModel(application: Application) : AndroidViewModel(application
         data class Error(val message: String) : UiState()
     }
 
-    private val _uiState = MutableStateFlow<UiState>(UiState.Loading)
+    private val _uiState = MutableStateFlow<UiState>(UiState.CheckingRule)
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
 
     private val _shizukuUiState = MutableStateFlow<DispatcherViewModel.ShizukuUiState>(
@@ -122,10 +124,11 @@ class OpenWithViewModel(application: Application) : AndroidViewModel(application
         val file = currentFile ?: return
         val currentMode = _mode.value
         val includeAll = _showAllApps.value
-        _uiState.value = UiState.Loading
+        val shouldCheckRule = !includeAll && currentMode == OpenWithMode.OPEN && !file.isMultiple
+        _uiState.value = if (shouldCheckRule) UiState.CheckingRule else UiState.Loading
 
         viewModelScope.launch {
-            if (!includeAll && currentMode == OpenWithMode.OPEN && !file.isMultiple) {
+            if (shouldCheckRule) {
                 val rules = preferencesRepository.autoOpenFileRules.first()
                 val matchedRule = AutoOpenFileRule.findBestMatch(file, rules)
                 if (matchedRule != null) {
@@ -135,10 +138,11 @@ class OpenWithViewModel(application: Application) : AndroidViewModel(application
                         packageName = matchedRule.packageName
                     )
                     if (targetApp != null) {
-                        selectApp(targetApp)
+                        selectApp(targetApp, isAutoOpen = true)
                         return@launch
                     }
                 }
+                _uiState.value = UiState.Loading
             }
 
             val additionalPackages = preferencesRepository.additionalApps.first()
@@ -161,7 +165,7 @@ class OpenWithViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun selectApp(app: InstalledApp) {
+    fun selectApp(app: InstalledApp, isAutoOpen: Boolean = false) {
         val file = currentFile
         if (file == null) {
             _uiState.value = UiState.Error("No file to dispatch")
@@ -170,6 +174,9 @@ class OpenWithViewModel(application: Application) : AndroidViewModel(application
         val currentMode = _mode.value
 
         if (app.isEnabled) {
+            if (isAutoOpen) {
+                _uiState.value = UiState.AutoOpening(app)
+            }
             when (val result = linkRepository.dispatchFile(file, currentMode, app)) {
                 is LinkRepository.DispatchResult.Success -> _uiState.value = UiState.LaunchSuccess(app)
                 is LinkRepository.DispatchResult.Failure -> _uiState.value = UiState.Error(result.message)
@@ -197,7 +204,7 @@ class OpenWithViewModel(application: Application) : AndroidViewModel(application
             else -> { /* proceed */ }
         }
 
-        _uiState.value = UiState.Enabling(app)
+        _uiState.value = if (isAutoOpen) UiState.AutoOpening(app) else UiState.Enabling(app)
 
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {

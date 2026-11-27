@@ -32,6 +32,8 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
     val shizukuManager = ShizukuManager(application.packageManager)
 
     sealed class UiState {
+        data object CheckingRule : UiState()
+        data class AutoOpening(val app: InstalledApp) : UiState()
         data object Loading : UiState()
         data class AppsFound(val apps: List<InstalledApp>) : UiState()
         data object NoAppsFound : UiState()
@@ -49,7 +51,7 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
         data class Error(val message: String) : ShizukuUiState()
     }
 
-    private val _uiState = MutableStateFlow<UiState>(UiState.Loading)
+    private val _uiState = MutableStateFlow<UiState>(UiState.CheckingRule)
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
 
     private val _shizukuUiState = MutableStateFlow<ShizukuUiState>(ShizukuUiState.Checking)
@@ -125,7 +127,7 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
     private fun discoverApps() {
         val link = currentLink ?: return
         val includeAll = _showAllApps.value
-        _uiState.value = UiState.Loading
+        _uiState.value = if (!includeAll) UiState.CheckingRule else UiState.Loading
 
         viewModelScope.launch {
             if (!includeAll) {
@@ -138,10 +140,11 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
                         packageName = matchedRule.packageName
                     )
                     if (targetApp != null) {
-                        selectApp(targetApp)
+                        selectApp(targetApp, isAutoOpen = true)
                         return@launch
                     }
                 }
+                _uiState.value = UiState.Loading
             }
 
             val additionalPackages = preferencesRepository.additionalApps.first()
@@ -175,7 +178,7 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
         discoverApps()
     }
 
-    fun selectApp(app: InstalledApp) {
+    fun selectApp(app: InstalledApp, isAutoOpen: Boolean = false) {
         val link = currentLink
         if (link == null) {
             _uiState.value = UiState.Error("No link to dispatch")
@@ -184,6 +187,9 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
 
         // Enabled additional apps can be launched directly without Shizuku
         if (app.isEnabled) {
+            if (isAutoOpen) {
+                _uiState.value = UiState.AutoOpening(app)
+            }
             val dispatchResult = linkRepository.dispatchLink(link, app)
             when (dispatchResult) {
                 is LinkRepository.DispatchResult.Success -> {
@@ -217,7 +223,7 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
             else -> { /* proceed */ }
         }
 
-        _uiState.value = UiState.Enabling(app)
+        _uiState.value = if (isAutoOpen) UiState.AutoOpening(app) else UiState.Enabling(app)
 
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {

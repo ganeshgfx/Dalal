@@ -9,7 +9,9 @@ import android.util.Log
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
+import ganesh.gfx.dalal.domain.model.IncomingFile
 import ganesh.gfx.dalal.domain.model.InstalledApp
+import ganesh.gfx.dalal.domain.model.OpenWithMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -46,12 +48,52 @@ class AppRepository(
         additionalPackages: Set<String> = emptySet(),
         excludedPackages: Set<String> = emptySet(),
         includeAllEnabled: Boolean = false
-    ): List<InstalledApp> = withContext(Dispatchers.IO) {
+    ): List<InstalledApp> {
         val intent = Intent(Intent.ACTION_VIEW).apply {
             data = uri
             if (mimeType != null) type = mimeType
         }
+        return queryCandidateApps(
+            intent = intent,
+            additionalPackages = additionalPackages,
+            excludedPackages = excludedPackages,
+            includeAllEnabled = includeAllEnabled
+        ) { pkg ->
+            Intent(Intent.ACTION_VIEW).apply {
+                data = uri
+                `package` = pkg
+            }
+        }
+    }
 
+    /**
+     * Find disabled (and manually-added or all enabled) applications that can open or share a file.
+     */
+    suspend fun findFileHandlers(
+        file: IncomingFile,
+        mode: OpenWithMode,
+        additionalPackages: Set<String> = emptySet(),
+        excludedPackages: Set<String> = emptySet(),
+        includeAllEnabled: Boolean = false
+    ): List<InstalledApp> {
+        val intent = buildFileIntent(file, mode)
+        return queryCandidateApps(
+            intent = intent,
+            additionalPackages = additionalPackages,
+            excludedPackages = excludedPackages,
+            includeAllEnabled = includeAllEnabled
+        ) { pkg ->
+            buildFileIntent(file, mode, pkg)
+        }
+    }
+
+    private suspend fun queryCandidateApps(
+        intent: Intent,
+        additionalPackages: Set<String>,
+        excludedPackages: Set<String>,
+        includeAllEnabled: Boolean,
+        scopedIntentFactory: (String) -> Intent
+    ): List<InstalledApp> = withContext(Dispatchers.IO) {
         val resolveInfos: List<ResolveInfo> = try {
             pm.queryIntentActivities(intent, PackageManager.MATCH_DISABLED_COMPONENTS)
         } catch (e: Exception) {
@@ -105,14 +147,11 @@ class AppRepository(
         }
 
         // For pinned (additional) packages not found via queryIntentActivities
-        // (e.g. disabled apps whose deep-link filters Android strips from resolve results),
+        // (e.g. disabled apps whose filters Android strips from resolve results),
         // explicitly query each one with a package-scoped intent so they always appear.
         val pinnedNotSeen = additionalPackages.filter { it !in seenPackages && it !in excludedPackages }
         for (pkg in pinnedNotSeen) {
-            val scopedIntent = Intent(Intent.ACTION_VIEW).apply {
-                data = uri
-                `package` = pkg
-            }
+            val scopedIntent = scopedIntentFactory(pkg)
             val infos = try {
                 pm.queryIntentActivities(scopedIntent, PackageManager.MATCH_DISABLED_COMPONENTS)
             } catch (_: Exception) { emptyList() }
@@ -159,6 +198,34 @@ class AppRepository(
                     )
                 }
             }.awaitAll()
+        }
+    }
+
+    private fun buildFileIntent(
+        file: IncomingFile,
+        mode: OpenWithMode,
+        packageName: String? = null
+    ): Intent {
+        val mime = file.mimeType ?: "*/*"
+        return when (mode) {
+            OpenWithMode.OPEN -> Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(file.primaryUri, mime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (packageName != null) `package` = packageName
+            }
+            OpenWithMode.SHARE -> {
+                val action = if (file.isMultiple) Intent.ACTION_SEND_MULTIPLE else Intent.ACTION_SEND
+                Intent(action).apply {
+                    type = mime
+                    if (file.isMultiple) {
+                        putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(file.uris))
+                    } else {
+                        putExtra(Intent.EXTRA_STREAM, file.primaryUri)
+                    }
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    if (packageName != null) `package` = packageName
+                }
+            }
         }
     }
 
@@ -307,7 +374,22 @@ class AppRepository(
             data = uri
             `package` = packageName
         }
+        return resolveComponent(intent, packageName)
+    }
 
+    /**
+     * Re-resolve the matching file activity for a package after enabling it.
+     */
+    fun resolveFileActivityAfterEnable(
+        file: IncomingFile,
+        mode: OpenWithMode,
+        packageName: String
+    ): ComponentName? {
+        val intent = buildFileIntent(file, mode, packageName)
+        return resolveComponent(intent, packageName)
+    }
+
+    private fun resolveComponent(intent: Intent, packageName: String): ComponentName? {
         val resolveInfo = try {
             pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
         } catch (e: Exception) {

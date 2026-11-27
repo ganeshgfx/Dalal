@@ -1,0 +1,215 @@
+package ganesh.gfx.dalal.ui.viewmodel
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import ganesh.gfx.dalal.data.AppRepository
+import ganesh.gfx.dalal.data.LinkRepository
+import ganesh.gfx.dalal.data.PreferencesRepository
+import ganesh.gfx.dalal.domain.model.IncomingFile
+import ganesh.gfx.dalal.domain.model.InstalledApp
+import ganesh.gfx.dalal.domain.model.OpenWithMode
+import ganesh.gfx.dalal.shizuku.ShizukuManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+
+class OpenWithViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val iconSizePx = (44f * application.resources.displayMetrics.density)
+        .roundToInt()
+        .coerceAtLeast(1)
+
+    val appRepository = AppRepository(application.packageManager, iconSizePx)
+    val linkRepository = LinkRepository(application)
+    val preferencesRepository = PreferencesRepository(application)
+    val shizukuManager = ShizukuManager(application.packageManager)
+
+    sealed class UiState {
+        data object Loading : UiState()
+        data class AppsFound(val apps: List<InstalledApp>) : UiState()
+        data object NoAppsFound : UiState()
+        data class Enabling(val app: InstalledApp) : UiState()
+        data class LaunchSuccess(val app: InstalledApp) : UiState()
+        data class Error(val message: String) : UiState()
+    }
+
+    private val _uiState = MutableStateFlow<UiState>(UiState.Loading)
+    val uiState: StateFlow<UiState> = _uiState.asStateFlow()
+
+    private val _shizukuUiState = MutableStateFlow<DispatcherViewModel.ShizukuUiState>(
+        DispatcherViewModel.ShizukuUiState.Checking
+    )
+    val shizukuUiState: StateFlow<DispatcherViewModel.ShizukuUiState> = _shizukuUiState.asStateFlow()
+
+    private val _mode = MutableStateFlow(OpenWithMode.OPEN)
+    val mode: StateFlow<OpenWithMode> = _mode.asStateFlow()
+
+    private val _showAllApps = MutableStateFlow(false)
+    val showAllApps: StateFlow<Boolean> = _showAllApps.asStateFlow()
+
+    private var currentFile: IncomingFile? = null
+
+    init {
+        preferencesRepository.attachShizuku(shizukuManager)
+        shizukuManager.registerListeners()
+        viewModelScope.launch {
+            preferencesRepository.autoRestoreIfEmpty()
+        }
+        viewModelScope.launch {
+            shizukuManager.state.collect { state ->
+                _shizukuUiState.value = when (state) {
+                    is ShizukuManager.ShizukuState.NotInstalled ->
+                        DispatcherViewModel.ShizukuUiState.NotInstalled
+                    is ShizukuManager.ShizukuState.NotRunning ->
+                        DispatcherViewModel.ShizukuUiState.NotRunning
+                    is ShizukuManager.ShizukuState.NoPermission ->
+                        DispatcherViewModel.ShizukuUiState.NoPermission
+                    is ShizukuManager.ShizukuState.Ready -> {
+                        shizukuManager.bindService()
+                        viewModelScope.launch {
+                            preferencesRepository.autoRestoreIfEmpty()
+                        }
+                        DispatcherViewModel.ShizukuUiState.Ready
+                    }
+                    is ShizukuManager.ShizukuState.Error ->
+                        DispatcherViewModel.ShizukuUiState.Error(state.message)
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        shizukuManager.unregisterListeners()
+    }
+
+    fun setIncomingFile(file: IncomingFile) {
+        currentFile = file
+        _showAllApps.value = false
+        _mode.value = if (file.isMultiple) OpenWithMode.SHARE else OpenWithMode.OPEN
+        discoverApps()
+    }
+
+    fun setMode(newMode: OpenWithMode) {
+        val file = currentFile ?: return
+        if (file.isMultiple && newMode == OpenWithMode.OPEN) return
+        if (_mode.value == newMode) return
+        _mode.value = newMode
+        discoverApps()
+    }
+
+    fun showAllSupportedApps() {
+        if (_showAllApps.value) return
+        _showAllApps.value = true
+        discoverApps()
+    }
+
+    fun refreshApps() {
+        discoverApps()
+    }
+
+    private fun discoverApps() {
+        val file = currentFile ?: return
+        val currentMode = _mode.value
+        val includeAll = _showAllApps.value
+        _uiState.value = UiState.Loading
+
+        viewModelScope.launch {
+            val additionalPackages = preferencesRepository.additionalApps.first()
+            val excludedPackages = preferencesRepository.excludedApps.first()
+            val apps = withContext(Dispatchers.IO) {
+                appRepository.findFileHandlers(
+                    file = file,
+                    mode = currentMode,
+                    additionalPackages = additionalPackages,
+                    excludedPackages = excludedPackages,
+                    includeAllEnabled = includeAll
+                )
+            }
+
+            _uiState.value = if (apps.isEmpty()) {
+                UiState.NoAppsFound
+            } else {
+                UiState.AppsFound(apps)
+            }
+        }
+    }
+
+    fun selectApp(app: InstalledApp) {
+        val file = currentFile
+        if (file == null) {
+            _uiState.value = UiState.Error("No file to dispatch")
+            return
+        }
+        val currentMode = _mode.value
+
+        if (app.isEnabled) {
+            when (val result = linkRepository.dispatchFile(file, currentMode, app)) {
+                is LinkRepository.DispatchResult.Success -> _uiState.value = UiState.LaunchSuccess(app)
+                is LinkRepository.DispatchResult.Failure -> _uiState.value = UiState.Error(result.message)
+            }
+            return
+        }
+
+        when (_shizukuUiState.value) {
+            is DispatcherViewModel.ShizukuUiState.NotInstalled -> {
+                _uiState.value = UiState.Error("Shizuku is not installed")
+                return
+            }
+            is DispatcherViewModel.ShizukuUiState.NotRunning -> {
+                _uiState.value = UiState.Error("Shizuku is not running")
+                return
+            }
+            is DispatcherViewModel.ShizukuUiState.NoPermission -> {
+                shizukuManager.requestPermission()
+                return
+            }
+            is DispatcherViewModel.ShizukuUiState.Error -> {
+                _uiState.value = UiState.Error("Shizuku error")
+                return
+            }
+            else -> { /* proceed */ }
+        }
+
+        _uiState.value = UiState.Enabling(app)
+
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                shizukuManager.enablePackageAsync(app.packageName)
+            }
+
+            if (!result.success) {
+                _uiState.value = UiState.Error("Failed to enable ${app.appName}: ${result.message}")
+                return@launch
+            }
+
+            val isEnabled = withContext(Dispatchers.IO) {
+                shizukuManager.isPackageEnabled(app.packageName)
+            }
+
+            if (!isEnabled) {
+                _uiState.value = UiState.Error("Package enable verification failed for ${app.appName}")
+                return@launch
+            }
+
+            val resolvedComponent = withContext(Dispatchers.IO) {
+                appRepository.resolveFileActivityAfterEnable(file, currentMode, app.packageName)
+            }
+
+            when (val dispatchResult = linkRepository.dispatchFile(file, currentMode, app, resolvedComponent)) {
+                is LinkRepository.DispatchResult.Success -> _uiState.value = UiState.LaunchSuccess(app)
+                is LinkRepository.DispatchResult.Failure -> _uiState.value = UiState.Error(dispatchResult.message)
+            }
+        }
+    }
+
+    fun refreshShizukuState() {
+        shizukuManager.refreshState()
+    }
+}

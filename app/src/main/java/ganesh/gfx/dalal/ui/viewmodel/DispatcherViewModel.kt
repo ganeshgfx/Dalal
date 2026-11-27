@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import ganesh.gfx.dalal.data.AppRepository
 import ganesh.gfx.dalal.data.LinkRepository
 import ganesh.gfx.dalal.data.PreferencesRepository
+import ganesh.gfx.dalal.domain.model.AutoOpenRule
 import ganesh.gfx.dalal.domain.model.IncomingLink
 import ganesh.gfx.dalal.domain.model.InstalledApp
 import ganesh.gfx.dalal.shizuku.ShizukuManager
@@ -93,6 +94,9 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
     fun setIncomingLink(link: IncomingLink) {
         currentLink = link
         _showAllApps.value = false
+        viewModelScope.launch(Dispatchers.IO) {
+            preferencesRepository.logLink(link.uri.toString())
+        }
         discoverApps()
     }
 
@@ -117,6 +121,22 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.value = UiState.Loading
 
         viewModelScope.launch {
+            if (!includeAll) {
+                val rules = preferencesRepository.autoOpenRules.first()
+                val matchedRule = AutoOpenRule.findBestMatch(link.uri, rules)
+                if (matchedRule != null) {
+                    val targetApp = appRepository.findHandlerForPackage(
+                        uri = link.uri,
+                        mimeType = link.mimeType,
+                        packageName = matchedRule.packageName
+                    )
+                    if (targetApp != null) {
+                        selectApp(targetApp)
+                        return@launch
+                    }
+                }
+            }
+
             val additionalPackages = preferencesRepository.additionalApps.first()
             val excludedPackages = preferencesRepository.excludedApps.first()
             val apps = withContext(Dispatchers.IO) {

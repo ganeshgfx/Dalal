@@ -191,6 +191,58 @@ class AppRepository(
         }
 
     /**
+     * Find a specific package's handler for a URI (used by auto-open rules).
+     */
+    suspend fun findHandlerForPackage(
+        uri: Uri,
+        mimeType: String? = null,
+        packageName: String
+    ): InstalledApp? = withContext(Dispatchers.IO) {
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            data = uri
+            if (mimeType != null) type = mimeType
+            `package` = packageName
+        }
+
+        val resolveInfos = try {
+            pm.queryIntentActivities(intent, PackageManager.MATCH_DISABLED_COMPONENTS)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to query handler for $packageName", e)
+            emptyList()
+        }
+
+        val activityInfo = resolveInfos.firstOrNull { it.activityInfo?.exported == true }?.activityInfo
+            ?: return@withContext null
+
+        val appInfo = activityInfo.applicationInfo ?: try {
+            pm.getApplicationInfo(packageName, PackageManager.MATCH_DISABLED_COMPONENTS)
+        } catch (_: PackageManager.NameNotFoundException) {
+            return@withContext null
+        }
+
+        val enabledState = if (appInfo.enabled) {
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        } else {
+            pm.getApplicationEnabledSetting(packageName)
+        }
+
+        val appName = try {
+            appInfo.loadLabel(pm).toString()
+        } catch (_: Exception) {
+            packageName
+        }
+
+        InstalledApp(
+            packageName = packageName,
+            appName = appName,
+            icon = loadScaledIcon(appInfo),
+            activityName = activityInfo.name,
+            isEnabled = appInfo.enabled,
+            enabledState = enabledState
+        )
+    }
+
+    /**
      * Re-resolve the matching activity for a package after enabling it.
      */
     fun resolveActivityAfterEnable(uri: Uri, packageName: String): ComponentName? {

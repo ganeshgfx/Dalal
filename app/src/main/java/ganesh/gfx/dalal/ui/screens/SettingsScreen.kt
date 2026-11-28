@@ -1,5 +1,7 @@
 package ganesh.gfx.dalal.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -7,6 +9,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -26,16 +31,20 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Error
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.PauseCircle
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Warning
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
@@ -60,14 +69,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import ganesh.gfx.dalal.data.PreferencesRepository
+import ganesh.gfx.dalal.service.ScreenLockMonitorService
 import ganesh.gfx.dalal.shizuku.ShizukuManager
+import ganesh.gfx.dalal.ui.components.RestoreWidgetsDialog
 import ganesh.gfx.dalal.ui.viewmodel.DispatcherViewModel
+import ganesh.gfx.dalal.widget.AppShortcutWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     viewModel: DispatcherViewModel,
@@ -120,12 +134,49 @@ fun SettingsScreen(
     val shizukuAutoStop by viewModel.preferencesRepository.shizukuAutoStop.collectAsState(
         initial = false
     )
+    val autoDisableOnLock by viewModel.preferencesRepository.autoDisableOnLock.collectAsState(
+        initial = false
+    )
+    val autoDisableDelayMinutes by viewModel.preferencesRepository.autoDisableDelayMinutes.collectAsState(
+        initial = PreferencesRepository.DEFAULT_AUTO_DISABLE_DELAY_MINUTES
+    )
+    val widgetApps by viewModel.preferencesRepository.widgetApps.collectAsState(
+        initial = emptySet()
+    )
     var showAuthTokenDialog by remember { mutableStateOf(false) }
     var showPackageDialog by remember { mutableStateOf(false) }
     var showIntentsDialog by remember { mutableStateOf(false) }
+    var showAutoDisableDelayDialog by remember { mutableStateOf(false) }
+    var showRestoreWidgetsDialog by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val activeWidgetPackages = remember(widgetApps, showRestoreWidgetsDialog) {
+        AppShortcutWidgetProvider.getActiveWidgetPackages(context)
+    }
+    val missingWidgetApps = remember(widgetApps, activeWidgetPackages) {
+        (widgetApps - activeWidgetPackages).sorted()
+    }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        // Service works regardless; notification visibility is optional.
+    }
+
+    val setAutoDisableOnLockEnabled: (Boolean) -> Unit = { enabled ->
+        if (enabled && ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        scope.launch(Dispatchers.IO) {
+            viewModel.preferencesRepository.setAutoDisableOnLock(enabled)
+        }
+        ScreenLockMonitorService.sync(context, enabled)
+    }
 
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -566,6 +617,42 @@ fun SettingsScreen(
                     .clickable(onClick = onNavigateToDisableApps)
             )
 
+            ListItem(
+                headlineContent = { Text("Auto-disable on lock") },
+                supportingContent = {
+                    Text("Automatically disable selected apps after screen is locked")
+                },
+                leadingContent = {
+                    Icon(Icons.Outlined.Lock, contentDescription = null)
+                },
+                trailingContent = {
+                    Switch(
+                        checked = autoDisableOnLock,
+                        onCheckedChange = setAutoDisableOnLockEnabled
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { setAutoDisableOnLockEnabled(!autoDisableOnLock) }
+            )
+
+            ListItem(
+                headlineContent = { Text("Auto-disable delay") },
+                supportingContent = {
+                    val unit = if (autoDisableDelayMinutes == 1) "minute" else "minutes"
+                    Text("Wait $autoDisableDelayMinutes $unit after screen locks")
+                },
+                leadingContent = {
+                    Icon(Icons.Outlined.Timer, contentDescription = null)
+                },
+                trailingContent = {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showAutoDisableDelayDialog = true }
+            )
+
             Spacer(modifier = Modifier.height(8.dp))
 
             // Backup & Restore Section
@@ -588,6 +675,25 @@ fun SettingsScreen(
                         importLauncher.launch(arrayOf("application/json"))
                     }
             )
+
+            if (missingWidgetApps.isNotEmpty()) {
+                val count = missingWidgetApps.size
+                ListItem(
+                    headlineContent = { Text("Restore Home Widgets") },
+                    supportingContent = {
+                        Text("$count backed-up ${if (count == 1) "widget" else "widgets"} not on home screen")
+                    },
+                    leadingContent = {
+                        Icon(Icons.Outlined.Widgets, contentDescription = null)
+                    },
+                    trailingContent = {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showRestoreWidgetsDialog = true }
+                )
+            }
 
             Spacer(modifier = Modifier.height(8.dp))
 
@@ -744,6 +850,84 @@ fun SettingsScreen(
                     Text("Cancel")
                 }
             }
+        )
+    }
+
+    if (showAutoDisableDelayDialog) {
+        var minutesInput by remember(autoDisableDelayMinutes) {
+            mutableStateOf(autoDisableDelayMinutes.toString())
+        }
+        val parsedMinutes = minutesInput.trim().toIntOrNull()
+        val isValid = parsedMinutes != null && parsedMinutes in 1..1440
+        val presets = listOf(1, 2, 5, 10, 15, 30)
+
+        AlertDialog(
+            onDismissRequest = { showAutoDisableDelayDialog = false },
+            title = { Text("Auto-disable delay") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Time to wait after screen locks before disabling selected apps.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        presets.forEach { preset ->
+                            FilterChip(
+                                selected = parsedMinutes == preset,
+                                onClick = { minutesInput = preset.toString() },
+                                label = { Text("${preset}m") }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = minutesInput,
+                        onValueChange = { input ->
+                            minutesInput = input.filter { it.isDigit() }
+                        },
+                        label = { Text("Minutes (1–1440)") },
+                        singleLine = true,
+                        isError = minutesInput.isNotEmpty() && !isValid,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = isValid,
+                    onClick = {
+                        val minutes = parsedMinutes ?: return@TextButton
+                        scope.launch(Dispatchers.IO) {
+                            viewModel.preferencesRepository.setAutoDisableDelayMinutes(minutes)
+                        }
+                        showAutoDisableDelayDialog = false
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAutoDisableDelayDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showRestoreWidgetsDialog && missingWidgetApps.isNotEmpty()) {
+        RestoreWidgetsDialog(
+            missingPackages = missingWidgetApps,
+            appRepository = viewModel.appRepository,
+            onRemovePackage = { pkg ->
+                scope.launch(Dispatchers.IO) {
+                    viewModel.preferencesRepository.removeWidgetApp(pkg)
+                }
+            },
+            onDismiss = { showRestoreWidgetsDialog = false }
         )
     }
 }

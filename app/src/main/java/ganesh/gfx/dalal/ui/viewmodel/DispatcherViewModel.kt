@@ -88,11 +88,14 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
     private val _showAllApps = MutableStateFlow(false)
     val showAllApps: StateFlow<Boolean> = _showAllApps.asStateFlow()
 
+    private val syncedDisabledPackages = mutableSetOf<String>()
+
     init {
         preferencesRepository.attachShizuku(shizukuManager)
         shizukuManager.registerListeners()
         viewModelScope.launch {
             preferencesRepository.autoRestoreIfEmpty()
+            syncDisabledAppsToSelection()
         }
         // Monitor Shizuku state
         viewModelScope.launch {
@@ -106,6 +109,7 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
                         shizukuManager.bindService()
                         viewModelScope.launch {
                             preferencesRepository.autoRestoreIfEmpty()
+                            syncDisabledAppsToSelection()
                         }
                         ShizukuUiState.Ready
                     }
@@ -343,12 +347,15 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
             val sent = withContext(Dispatchers.IO) {
                 shizukuManager.startShizuku(getApplication(), token, pkg, action)
             }
+            onResult(sent)
             if (sent) {
-                withContext(Dispatchers.IO) {
-                    shizukuManager.ensureRunning(getApplication(), token, pkg, action)
+                val deadline = System.currentTimeMillis() + 5000L
+                while (System.currentTimeMillis() < deadline) {
+                    kotlinx.coroutines.delay(250L)
+                    shizukuManager.refreshState()
+                    if (_shizukuUiState.value !is ShizukuUiState.NotRunning) break
                 }
             }
-            onResult(sent)
         }
     }
 
@@ -364,10 +371,15 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
             val sent = withContext(Dispatchers.IO) {
                 shizukuManager.stopShizuku(getApplication(), token, pkg, action)
             }
-            if (sent) {
-                shizukuManager.refreshState()
-            }
             onResult(sent)
+            if (sent) {
+                val deadline = System.currentTimeMillis() + 2000L
+                while (System.currentTimeMillis() < deadline) {
+                    kotlinx.coroutines.delay(200L)
+                    shizukuManager.refreshState()
+                    if (_shizukuUiState.value is ShizukuUiState.NotRunning) break
+                }
+            }
         }
     }
 
@@ -382,6 +394,21 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
     fun toggleAppToDisable(packageName: String) {
         viewModelScope.launch {
             preferencesRepository.toggleAppToDisable(packageName)
+        }
+    }
+
+    private suspend fun syncDisabledAppsToSelection() {
+        syncDisabledApps(appRepository.getDisabledPackageNames())
+    }
+
+    suspend fun syncDisabledApps(disabledPackages: Set<String>) {
+        val toAdd = synchronized(syncedDisabledPackages) {
+            val newPackages = disabledPackages - syncedDisabledPackages
+            syncedDisabledPackages.addAll(newPackages)
+            newPackages
+        }
+        if (toAdd.isNotEmpty()) {
+            preferencesRepository.addAppsToDisable(toAdd)
         }
     }
 

@@ -10,6 +10,7 @@ import android.provider.MediaStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -56,6 +57,10 @@ class PreferencesRepository(private val context: Context) {
         private val SHIZUKU_STOP_ACTION_KEY = stringPreferencesKey("shizuku_stop_action")
         private val SHIZUKU_AUTO_START_KEY = booleanPreferencesKey("shizuku_auto_start")
         private val SHIZUKU_AUTO_STOP_KEY = booleanPreferencesKey("shizuku_auto_stop")
+        private val AUTO_DISABLE_ON_LOCK_KEY = booleanPreferencesKey("auto_disable_on_lock")
+        private val AUTO_DISABLE_DELAY_MINUTES_KEY = intPreferencesKey("auto_disable_delay_minutes")
+        private val WIDGET_APPS_KEY = stringSetPreferencesKey("widget_apps")
+        const val DEFAULT_AUTO_DISABLE_DELAY_MINUTES = 1
         private const val MAX_RECENT_LINKS = 30
         private const val MAX_RECENT_FILES = 30
         const val BACKUP_FILE_NAME = "dalal_settings.json"
@@ -139,6 +144,18 @@ class PreferencesRepository(private val context: Context) {
         prefs[SHIZUKU_AUTO_STOP_KEY] ?: false
     }
 
+    val autoDisableOnLock: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[AUTO_DISABLE_ON_LOCK_KEY] ?: false
+    }
+
+    val autoDisableDelayMinutes: Flow<Int> = context.dataStore.data.map { prefs ->
+        (prefs[AUTO_DISABLE_DELAY_MINUTES_KEY] ?: DEFAULT_AUTO_DISABLE_DELAY_MINUTES).coerceAtLeast(1)
+    }
+
+    val widgetApps: Flow<Set<String>> = context.dataStore.data.map { prefs ->
+        prefs[WIDGET_APPS_KEY] ?: emptySet()
+    }
+
     suspend fun setShizukuForkIntegration(enabled: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[SHIZUKU_FORK_INTEGRATION_KEY] = enabled
@@ -188,6 +205,49 @@ class PreferencesRepository(private val context: Context) {
         syncBackupToDocuments()
     }
 
+    suspend fun setAutoDisableOnLock(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[AUTO_DISABLE_ON_LOCK_KEY] = enabled
+        }
+        syncBackupToDocuments()
+    }
+
+    suspend fun setAutoDisableDelayMinutes(minutes: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[AUTO_DISABLE_DELAY_MINUTES_KEY] = minutes.coerceIn(1, 1440)
+        }
+        syncBackupToDocuments()
+    }
+
+    suspend fun addWidgetApp(packageName: String) {
+        if (packageName.isBlank()) return
+        var changed = false
+        context.dataStore.edit { prefs ->
+            val current = prefs[WIDGET_APPS_KEY] ?: emptySet()
+            if (packageName !in current) {
+                prefs[WIDGET_APPS_KEY] = current + packageName
+                changed = true
+            }
+        }
+        if (changed) {
+            syncBackupToDocuments()
+        }
+    }
+
+    suspend fun removeWidgetApp(packageName: String) {
+        var changed = false
+        context.dataStore.edit { prefs ->
+            val current = prefs[WIDGET_APPS_KEY] ?: emptySet()
+            if (packageName in current) {
+                prefs[WIDGET_APPS_KEY] = current - packageName
+                changed = true
+            }
+        }
+        if (changed) {
+            syncBackupToDocuments()
+        }
+    }
+
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { prefs ->
             prefs[THEME_KEY] = when (mode) {
@@ -220,6 +280,22 @@ class PreferencesRepository(private val context: Context) {
     suspend fun toggleAppToDisable(packageName: String) {
         togglePackageInSet(DISABLE_APPS_KEY, packageName)
         syncBackupToDocuments()
+    }
+
+    suspend fun addAppsToDisable(packageNames: Set<String>) {
+        if (packageNames.isEmpty()) return
+        var changed = false
+        context.dataStore.edit { prefs ->
+            val current = prefs[DISABLE_APPS_KEY] ?: emptySet()
+            val updated = current + packageNames
+            if (updated != current) {
+                prefs[DISABLE_APPS_KEY] = updated
+                changed = true
+            }
+        }
+        if (changed) {
+            syncBackupToDocuments()
+        }
     }
 
     suspend fun saveAutoOpenRule(rule: AutoOpenRule) {
@@ -475,6 +551,12 @@ class PreferencesRepository(private val context: Context) {
         root.put("shizukuStopAction", prefs[SHIZUKU_STOP_ACTION_KEY].orEmpty())
         root.put("shizukuAutoStart", prefs[SHIZUKU_AUTO_START_KEY] ?: false)
         root.put("shizukuAutoStop", prefs[SHIZUKU_AUTO_STOP_KEY] ?: false)
+        root.put("autoDisableOnLock", prefs[AUTO_DISABLE_ON_LOCK_KEY] ?: false)
+        root.put(
+            "autoDisableDelayMinutes",
+            (prefs[AUTO_DISABLE_DELAY_MINUTES_KEY] ?: DEFAULT_AUTO_DISABLE_DELAY_MINUTES).coerceAtLeast(1)
+        )
+        root.put("widgetApps", JSONArray((prefs[WIDGET_APPS_KEY] ?: emptySet()).sorted()))
 
         root.toString(2)
     }
@@ -587,6 +669,17 @@ class PreferencesRepository(private val context: Context) {
             }
             if (root.has("shizukuAutoStop")) {
                 prefs[SHIZUKU_AUTO_STOP_KEY] = root.optBoolean("shizukuAutoStop", false)
+            }
+            if (root.has("autoDisableOnLock")) {
+                prefs[AUTO_DISABLE_ON_LOCK_KEY] = root.optBoolean("autoDisableOnLock", false)
+            }
+            if (root.has("autoDisableDelayMinutes")) {
+                prefs[AUTO_DISABLE_DELAY_MINUTES_KEY] =
+                    root.optInt("autoDisableDelayMinutes", DEFAULT_AUTO_DISABLE_DELAY_MINUTES)
+                        .coerceIn(1, 1440)
+            }
+            if (root.has("widgetApps")) {
+                prefs[WIDGET_APPS_KEY] = parseJsonStringSet(root.optJSONArray("widgetApps"))
             }
         }
 

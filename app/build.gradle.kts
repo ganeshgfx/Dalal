@@ -78,6 +78,14 @@ android {
     }
 }
 
+// Prevent INSTALL_BASELINE_PROFILE_FAILED when running release builds on devices
+// whose ART/installd rejects AGP-generated baseline profiles.
+tasks.configureEach {
+    if (name.endsWith("ArtProfile")) {
+        enabled = false
+    }
+}
+
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)

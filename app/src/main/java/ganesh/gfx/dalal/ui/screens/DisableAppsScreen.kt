@@ -2,8 +2,10 @@ package ganesh.gfx.dalal.ui.screens
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,7 +30,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.AddToHomeScreen
+import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.PauseCircle
+import androidx.compose.material.icons.outlined.Widgets
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -40,6 +46,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -66,8 +73,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import ganesh.gfx.dalal.data.AppRepository
 import ganesh.gfx.dalal.domain.model.InstalledApp
+import ganesh.gfx.dalal.receiver.AppShortcutHelper
 import ganesh.gfx.dalal.ui.components.LazyAppIcon
+import ganesh.gfx.dalal.ui.components.RestoreWidgetsDialog
 import ganesh.gfx.dalal.ui.viewmodel.DispatcherViewModel
+import ganesh.gfx.dalal.widget.AppShortcutWidgetProvider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -89,6 +100,9 @@ fun DisableAppsScreen(
     val selectedPackages by viewModel.preferencesRepository.appsToDisable.collectAsState(
         initial = emptySet()
     )
+    val widgetApps by viewModel.preferencesRepository.widgetApps.collectAsState(
+        initial = emptySet()
+    )
     val disableState by viewModel.disableAppsState.collectAsState()
     val lastLaunchedApp by viewModel.lastLaunchedApp.collectAsState()
     val scope = rememberCoroutineScope()
@@ -97,19 +111,32 @@ fun DisableAppsScreen(
 
     var apps by remember { mutableStateOf<List<InstalledApp>?>(null) }
     var query by remember { mutableStateOf("") }
+    var menuApp by remember { mutableStateOf<InstalledApp?>(null) }
+    var showRestoreWidgetsDialog by remember { mutableStateOf(false) }
+    var activeWidgetPackages by remember {
+        mutableStateOf(AppShortcutWidgetProvider.getActiveWidgetPackages(context))
+    }
+    val missingWidgetApps = remember(widgetApps, activeWidgetPackages) {
+        (widgetApps - activeWidgetPackages).sorted()
+    }
     val gridState = rememberLazyGridState()
     val listState = rememberLazyListState()
 
     suspend fun reloadApps() {
-        apps = viewModel.appRepository.getEnabledApps(
+        val loaded = viewModel.appRepository.getEnabledApps(
             includeDisabled = true,
             includeLinkHandlers = true
+        )
+        apps = loaded
+        viewModel.syncDisabledApps(
+            loaded.filter { !it.isEnabled }.mapTo(mutableSetOf()) { it.packageName }
         )
     }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                activeWidgetPackages = AppShortcutWidgetProvider.getActiveWidgetPackages(context)
                 scope.launch { reloadApps() }
             }
         }
@@ -291,7 +318,7 @@ fun DisableAppsScreen(
                 }
             } else {
                 Text(
-                    text = "Tap an app to enable and open it. Tap Disable when you're done.",
+                    text = "Tap an app to enable and open it. Long-press to add a home screen shortcut.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -332,6 +359,42 @@ fun DisableAppsScreen(
                         }
                     }
                     else -> Unit
+                }
+
+                if (missingWidgetApps.isNotEmpty() && !isBusy) {
+                    ElevatedCard(
+                        colors = CardDefaults.elevatedCardColors(
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                val count = missingWidgetApps.size
+                                Text(
+                                    text = "Restore $count home ${if (count == 1) "widget" else "widgets"}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                                Text(
+                                    text = "Backed-up 1x1 widgets ready to re-pin",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                            Button(onClick = { showRestoreWidgetsDialog = true }) {
+                                Text("Restore")
+                            }
+                        }
+                    }
                 }
 
                 if (activeLastLaunched != null && !isBusy) {
@@ -423,12 +486,117 @@ fun DisableAppsScreen(
                                 appRepository = viewModel.appRepository,
                                 enabled = !isBusy,
                                 onLaunch = onLaunchApp,
+                                onLongPress = { menuApp = it }
                             )
                         }
                     }
                 }
             }
         }
+    }
+
+    val selectedMenuApp = menuApp
+    if (selectedMenuApp != null) {
+        AlertDialog(
+            onDismissRequest = { menuApp = null },
+            title = { Text(selectedMenuApp.appName) },
+            text = {
+                Column {
+                    ListItem(
+                        headlineContent = { Text("Open app") },
+                        leadingContent = {
+                            Icon(Icons.Outlined.OpenInNew, contentDescription = null)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                menuApp = null
+                                onLaunchApp(selectedMenuApp)
+                            }
+                    )
+                    ListItem(
+                        headlineContent = { Text("Add to Home screen") },
+                        supportingContent = { Text("Create shortcut that enables & opens app") },
+                        leadingContent = {
+                            Icon(Icons.Outlined.AddToHomeScreen, contentDescription = null)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val target = selectedMenuApp
+                                menuApp = null
+                                val ok = AppShortcutHelper.pinAppShortcut(context, target)
+                                if (!ok) {
+                                    Toast.makeText(
+                                        context,
+                                        "Launcher does not support pinned shortcuts",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                    )
+                    ListItem(
+                        headlineContent = { Text("Add 1x1 widget") },
+                        supportingContent = { Text("Home screen icon without shortcut badge") },
+                        leadingContent = {
+                            Icon(Icons.Outlined.Widgets, contentDescription = null)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val target = selectedMenuApp
+                                menuApp = null
+                                val ok = AppShortcutWidgetProvider.requestPinWidget(
+                                    context,
+                                    target.packageName
+                                )
+                                if (!ok) {
+                                    Toast.makeText(
+                                        context,
+                                        "Launcher does not support pinning widgets",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                    )
+                    if (selectedMenuApp.isEnabled) {
+                        ListItem(
+                            headlineContent = { Text("Disable now") },
+                            leadingContent = {
+                                Icon(Icons.Outlined.PauseCircle, contentDescription = null)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    menuApp = null
+                                    viewModel.disableSingleApp(selectedMenuApp)
+                                }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { menuApp = null }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+
+    if (showRestoreWidgetsDialog && missingWidgetApps.isNotEmpty()) {
+        RestoreWidgetsDialog(
+            missingPackages = missingWidgetApps,
+            appRepository = viewModel.appRepository,
+            onRemovePackage = { pkg ->
+                scope.launch(Dispatchers.IO) {
+                    viewModel.preferencesRepository.removeWidgetApp(pkg)
+                }
+            },
+            onDismiss = {
+                activeWidgetPackages = AppShortcutWidgetProvider.getActiveWidgetPackages(context)
+                showRestoreWidgetsDialog = false
+            }
+        )
     }
 }
 
@@ -477,12 +645,14 @@ private fun PickerAppRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DisableAppGridTile(
     app: InstalledApp,
     appRepository: AppRepository,
     enabled: Boolean,
     onLaunch: (InstalledApp) -> Unit,
+    onLongPress: (InstalledApp) -> Unit
 ) {
     val bgColor = if (app.isEnabled) {
         MaterialTheme.colorScheme.primaryContainer
@@ -493,11 +663,12 @@ private fun DisableAppGridTile(
         modifier = Modifier
             .fillMaxWidth()
             .background(color = bgColor, shape = TileShape)
-            .clickable(
+            .combinedClickable(
                 enabled = enabled,
                 interactionSource = null,
                 indication = null,
-                onClick = { onLaunch(app) }
+                onClick = { onLaunch(app) },
+                onLongClick = { onLongPress(app) }
             )
             .padding(horizontal = 6.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

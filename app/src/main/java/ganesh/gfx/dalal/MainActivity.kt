@@ -14,7 +14,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.lifecycleScope
 import ganesh.gfx.dalal.data.PreferencesRepository
+import ganesh.gfx.dalal.service.ScreenLockMonitorService
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import ganesh.gfx.dalal.ui.screens.AdditionalAppsScreen
 import ganesh.gfx.dalal.ui.screens.AutoOpenFilesScreen
 import ganesh.gfx.dalal.ui.screens.AutoOpenLinksScreen
@@ -42,6 +46,10 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshShizukuState()
+        lifecycleScope.launch {
+            val enabled = viewModel.preferencesRepository.autoDisableOnLock.first()
+            ScreenLockMonitorService.sync(this@MainActivity, enabled)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -266,6 +266,29 @@ class AppRepository(
     }
 
     /**
+     * Returns package names of all currently disabled applications (excluding Dalal itself).
+     */
+    suspend fun getDisabledPackageNames(): Set<String> = withContext(Dispatchers.IO) {
+        try {
+            pm.getInstalledApplications(PackageManager.MATCH_DISABLED_COMPONENTS)
+                .mapNotNullTo(mutableSetOf()) { appInfo ->
+                    if (appInfo.packageName == "ganesh.gfx.dalal" || appInfo.enabled) {
+                        return@mapNotNullTo null
+                    }
+                    val enabledState = pm.getApplicationEnabledSetting(appInfo.packageName)
+                    val isDisabled =
+                        enabledState == PackageManager.COMPONENT_ENABLED_STATE_DISABLED ||
+                            enabledState == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER ||
+                            enabledState == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED
+                    if (isDisabled) appInfo.packageName else null
+                }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to list disabled packages", e)
+            emptySet()
+        }
+    }
+
+    /**
      * List launchable/user applications (optionally including disabled apps and
      * non-launchable web link handlers) so the user can pick apps in Settings.
      */

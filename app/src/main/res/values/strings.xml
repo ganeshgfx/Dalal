@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Dalal</string>
+    <string name="widget_app_shortcut_label">App Shortcut (1x1)</string>
+    <string name="widget_app_shortcut_description">Launch and auto-enable a selected app without a shortcut badge</string>
 </resources>

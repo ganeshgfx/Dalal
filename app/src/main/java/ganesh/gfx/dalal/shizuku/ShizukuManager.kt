@@ -192,22 +192,66 @@ class ShizukuManager(private val packageManager: PackageManager) {
         preferredPackage: String = "",
         customAction: String = ""
     ): Boolean {
-        val action = customAction.trim().ifEmpty {
-            if (start) DEFAULT_START_ACTION else DEFAULT_STOP_ACTION
-        }
+        val pm = context.packageManager
+        val trimmedAction = customAction.trim()
         val targetPackage = resolveShizukuPackage(
-            pm = context.packageManager,
+            pm = pm,
             preferredPackage = preferredPackage,
-            startAction = if (start) action else ""
+            startAction = if (start) trimmedAction else ""
         ) ?: return false
+
+        val defaultAction = if (start) DEFAULT_START_ACTION else DEFAULT_STOP_ACTION
+        val packageAction = "$targetPackage.${if (start) "START" else "STOP"}"
+        val candidateActions = if (trimmedAction.isNotEmpty()) {
+            listOf(trimmedAction)
+        } else {
+            listOf(defaultAction, packageAction).distinct()
+        }
+
+        var action = candidateActions.first()
+        var resolvedReceiver: android.content.pm.ActivityInfo? = null
+        for (candidate in candidateActions) {
+            val info = runCatching {
+                pm.queryBroadcastReceivers(
+                    Intent(candidate).setPackage(targetPackage),
+                    PackageManager.MATCH_ALL
+                ).firstOrNull()?.activityInfo
+            }.getOrNull()
+            if (info != null) {
+                action = candidate
+                resolvedReceiver = info
+                break
+            }
+        }
+
         return try {
             if (!start) {
                 unbindService()
             }
-            val cleanToken = authToken.trim().removePrefix("auth:").trim()
+            val cleanToken = authToken.trim()
+                .replaceFirst(Regex("^auth:\\s*", RegexOption.IGNORE_CASE), "")
+            val fallbackReceiverClass = if (start) {
+                "moe.shizuku.manager.receiver.ManualStartReceiver"
+            } else {
+                "moe.shizuku.manager.receiver.ManualStopReceiver"
+            }
+            val explicitComponent = when {
+                resolvedReceiver != null ->
+                    ComponentName(resolvedReceiver.packageName, resolvedReceiver.name)
+                else -> runCatching {
+                    val cn = ComponentName(targetPackage, fallbackReceiverClass)
+                    pm.getReceiverInfo(cn, 0)
+                    cn
+                }.getOrNull()
+            }
+
             val intent = Intent(action).apply {
-                setPackage(targetPackage)
-                addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+                if (explicitComponent != null) {
+                    component = explicitComponent
+                } else {
+                    setPackage(targetPackage)
+                }
+                addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES or Intent.FLAG_RECEIVER_FOREGROUND)
                 if (cleanToken.isNotEmpty()) {
                     putExtra(EXTRA_AUTH, cleanToken)
                 }

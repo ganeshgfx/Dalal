@@ -202,14 +202,10 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
 
-        // Check Shizuku state
+        // Check Shizuku state (NotRunning may be auto-started below if enabled)
         when (_shizukuUiState.value) {
             is ShizukuUiState.NotInstalled -> {
                 _uiState.value = UiState.Error("Shizuku is not installed")
-                return
-            }
-            is ShizukuUiState.NotRunning -> {
-                _uiState.value = UiState.Error("Shizuku is not running")
                 return
             }
             is ShizukuUiState.NoPermission -> {
@@ -226,6 +222,31 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.value = if (isAutoOpen) UiState.AutoOpening(app) else UiState.Enabling(app)
 
         viewModelScope.launch {
+            if (_shizukuUiState.value is ShizukuUiState.NotRunning) {
+                val preparedState = withContext(Dispatchers.IO) {
+                    shizukuManager.prepareForEnable(getApplication(), preferencesRepository)
+                }
+                when (preparedState) {
+                    is ShizukuManager.ShizukuState.NotRunning -> {
+                        _uiState.value = UiState.Error("Shizuku is not running")
+                        return@launch
+                    }
+                    is ShizukuManager.ShizukuState.NoPermission -> {
+                        shizukuManager.requestPermission()
+                        return@launch
+                    }
+                    is ShizukuManager.ShizukuState.Error -> {
+                        _uiState.value = UiState.Error("Shizuku error")
+                        return@launch
+                    }
+                    is ShizukuManager.ShizukuState.NotInstalled -> {
+                        _uiState.value = UiState.Error("Shizuku is not installed")
+                        return@launch
+                    }
+                    is ShizukuManager.ShizukuState.Ready -> { /* proceed */ }
+                }
+            }
+
             val result = withContext(Dispatchers.IO) {
                 shizukuManager.enablePackageAsync(app.packageName)
             }
@@ -255,6 +276,9 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
 
             when (dispatchResult) {
                 is LinkRepository.DispatchResult.Success -> {
+                    withContext(Dispatchers.IO) {
+                        shizukuManager.autoStopIfEnabled(getApplication(), preferencesRepository)
+                    }
                     _uiState.value = UiState.LaunchSuccess(app)
                 }
                 is LinkRepository.DispatchResult.Failure -> {
@@ -274,5 +298,56 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
 
     fun checkShizukuInstalled(): Boolean {
         return shizukuManager.isShizukuInstalled(getApplication<Application>().packageManager)
+    }
+
+    fun resolveShizukuPackage(
+        preferredPackage: String = "",
+        startAction: String = ""
+    ): String? {
+        return shizukuManager.resolveShizukuPackage(
+            getApplication<Application>().packageManager,
+            preferredPackage,
+            startAction
+        )
+    }
+
+    fun startShizuku(onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val (token, pkg, action) = withContext(Dispatchers.IO) {
+                Triple(
+                    preferencesRepository.shizukuAuthToken.first(),
+                    preferencesRepository.shizukuPackage.first(),
+                    preferencesRepository.shizukuStartAction.first()
+                )
+            }
+            val sent = withContext(Dispatchers.IO) {
+                shizukuManager.startShizuku(getApplication(), token, pkg, action)
+            }
+            if (sent) {
+                withContext(Dispatchers.IO) {
+                    shizukuManager.ensureRunning(getApplication(), token, pkg, action)
+                }
+            }
+            onResult(sent)
+        }
+    }
+
+    fun stopShizuku(onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val (token, pkg, action) = withContext(Dispatchers.IO) {
+                Triple(
+                    preferencesRepository.shizukuAuthToken.first(),
+                    preferencesRepository.shizukuPackage.first(),
+                    preferencesRepository.shizukuStopAction.first()
+                )
+            }
+            val sent = withContext(Dispatchers.IO) {
+                shizukuManager.stopShizuku(getApplication(), token, pkg, action)
+            }
+            if (sent) {
+                shizukuManager.refreshState()
+            }
+            onResult(sent)
+        }
     }
 }

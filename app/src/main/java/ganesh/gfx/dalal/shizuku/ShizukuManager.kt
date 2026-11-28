@@ -1,15 +1,20 @@
 package ganesh.gfx.dalal.shizuku
 
 import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.IBinder
 import android.os.Process
 import android.util.Log
 import ganesh.gfx.dalal.BuildConfig
+import ganesh.gfx.dalal.data.PreferencesRepository
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
 import rikka.shizuku.Shizuku
 import kotlin.coroutines.resume
@@ -23,6 +28,9 @@ class ShizukuManager(private val packageManager: PackageManager) {
     companion object {
         private const val TAG = "ShizukuManager"
         private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
+        const val DEFAULT_START_ACTION = "$SHIZUKU_PACKAGE.START"
+        const val DEFAULT_STOP_ACTION = "$SHIZUKU_PACKAGE.STOP"
+        private const val EXTRA_AUTH = "auth"
         private const val SERVICE_VERSION = 2
     }
 
@@ -125,8 +133,40 @@ class ShizukuManager(private val packageManager: PackageManager) {
 
     fun isShizukuInstalled(pm: PackageManager): Boolean {
         if (Shizuku.pingBinder()) return true
+        return resolveShizukuPackage(pm) != null
+    }
+
+    /**
+     * Resolve the installed Shizuku package name, supporting hidden/renamed packages
+     * from thedjchi/Shizuku by querying receivers for DEFAULT_START_ACTION.
+     */
+    fun resolveShizukuPackage(
+        pm: PackageManager,
+        preferredPackage: String = "",
+        startAction: String = ""
+    ): String? {
+        val preferred = preferredPackage.trim()
+        if (preferred.isNotEmpty() && isPackageInstalled(pm, preferred)) {
+            return preferred
+        }
+        if (isPackageInstalled(pm, SHIZUKU_PACKAGE)) {
+            return SHIZUKU_PACKAGE
+        }
+        val action = startAction.trim().ifEmpty { DEFAULT_START_ACTION }
         return try {
-            pm.getPackageInfo(SHIZUKU_PACKAGE, 0)
+            pm.queryBroadcastReceivers(Intent(action), PackageManager.MATCH_ALL)
+                .firstOrNull()
+                ?.activityInfo
+                ?.packageName
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to query Shizuku broadcast receivers", e)
+            null
+        }
+    }
+
+    private fun isPackageInstalled(pm: PackageManager, packageName: String): Boolean {
+        return try {
+            pm.getPackageInfo(packageName, 0)
             true
         } catch (_: PackageManager.NameNotFoundException) {
             false
@@ -139,6 +179,135 @@ class ShizukuManager(private val packageManager: PackageManager) {
         } catch (e: Exception) {
             Log.e(TAG, "Failed to request permission", e)
             _state.value = ShizukuState.Error("Permission request failed: ${e.message}")
+        }
+    }
+
+    /**
+     * Send start or stop broadcast intent supported by thedjchi/Shizuku fork.
+     */
+    fun sendControlBroadcast(
+        context: Context,
+        start: Boolean,
+        authToken: String,
+        preferredPackage: String = "",
+        customAction: String = ""
+    ): Boolean {
+        val action = customAction.trim().ifEmpty {
+            if (start) DEFAULT_START_ACTION else DEFAULT_STOP_ACTION
+        }
+        val targetPackage = resolveShizukuPackage(
+            pm = context.packageManager,
+            preferredPackage = preferredPackage,
+            startAction = if (start) action else ""
+        ) ?: return false
+        return try {
+            if (!start) {
+                unbindService()
+            }
+            val cleanToken = authToken.trim().removePrefix("auth:").trim()
+            val intent = Intent(action).apply {
+                setPackage(targetPackage)
+                addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+                if (cleanToken.isNotEmpty()) {
+                    putExtra(EXTRA_AUTH, cleanToken)
+                }
+            }
+            context.sendBroadcast(intent)
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to send Shizuku ${if (start) "start" else "stop"} broadcast", e)
+            false
+        }
+    }
+
+    fun startShizuku(
+        context: Context,
+        authToken: String,
+        preferredPackage: String = "",
+        startAction: String = ""
+    ): Boolean {
+        return sendControlBroadcast(
+            context = context,
+            start = true,
+            authToken = authToken,
+            preferredPackage = preferredPackage,
+            customAction = startAction
+        )
+    }
+
+    fun stopShizuku(
+        context: Context,
+        authToken: String,
+        preferredPackage: String = "",
+        stopAction: String = ""
+    ): Boolean {
+        return sendControlBroadcast(
+            context = context,
+            start = false,
+            authToken = authToken,
+            preferredPackage = preferredPackage,
+            customAction = stopAction
+        )
+    }
+
+    /**
+     * Start Shizuku if currently NotRunning and wait briefly for binder to come up.
+     */
+    suspend fun ensureRunning(
+        context: Context,
+        authToken: String,
+        preferredPackage: String = "",
+        startAction: String = "",
+        timeoutMs: Long = 5000L
+    ): ShizukuState {
+        refreshState()
+        if (_state.value != ShizukuState.NotRunning) {
+            return _state.value
+        }
+        if (!startShizuku(context, authToken, preferredPackage, startAction)) {
+            return _state.value
+        }
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            delay(250L)
+            refreshState()
+            if (_state.value != ShizukuState.NotRunning) {
+                return _state.value
+            }
+        }
+        return _state.value
+    }
+
+    /**
+     * If Shizuku is NotRunning and fork auto-start is enabled, attempt to start it.
+     */
+    suspend fun prepareForEnable(context: Context, prefs: PreferencesRepository): ShizukuState {
+        refreshState()
+        if (_state.value == ShizukuState.NotRunning &&
+            prefs.shizukuForkIntegration.first() &&
+            prefs.shizukuAutoStart.first()
+        ) {
+            return ensureRunning(
+                context = context,
+                authToken = prefs.shizukuAuthToken.first(),
+                preferredPackage = prefs.shizukuPackage.first(),
+                startAction = prefs.shizukuStartAction.first()
+            )
+        }
+        return _state.value
+    }
+
+    /**
+     * If fork auto-stop is enabled, stop Shizuku after use.
+     */
+    suspend fun autoStopIfEnabled(context: Context, prefs: PreferencesRepository) {
+        if (prefs.shizukuForkIntegration.first() && prefs.shizukuAutoStop.first()) {
+            stopShizuku(
+                context = context,
+                authToken = prefs.shizukuAuthToken.first(),
+                preferredPackage = prefs.shizukuPackage.first(),
+                stopAction = prefs.shizukuStopAction.first()
+            )
         }
     }
 

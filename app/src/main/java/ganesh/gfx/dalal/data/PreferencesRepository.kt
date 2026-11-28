@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -47,6 +48,13 @@ class PreferencesRepository(private val context: Context) {
         private val AUTO_OPEN_FILE_RULES_KEY = stringPreferencesKey("auto_open_file_rules")
         private val RECENT_LINKS_KEY = stringPreferencesKey("recent_links")
         private val RECENT_FILES_KEY = stringPreferencesKey("recent_files")
+        private val SHIZUKU_FORK_INTEGRATION_KEY = booleanPreferencesKey("shizuku_fork_integration")
+        private val SHIZUKU_AUTH_TOKEN_KEY = stringPreferencesKey("shizuku_auth_token")
+        private val SHIZUKU_PACKAGE_KEY = stringPreferencesKey("shizuku_package")
+        private val SHIZUKU_START_ACTION_KEY = stringPreferencesKey("shizuku_start_action")
+        private val SHIZUKU_STOP_ACTION_KEY = stringPreferencesKey("shizuku_stop_action")
+        private val SHIZUKU_AUTO_START_KEY = booleanPreferencesKey("shizuku_auto_start")
+        private val SHIZUKU_AUTO_STOP_KEY = booleanPreferencesKey("shizuku_auto_stop")
         private const val MAX_RECENT_LINKS = 30
         private const val MAX_RECENT_FILES = 30
         const val BACKUP_FILE_NAME = "dalal_settings.json"
@@ -96,6 +104,83 @@ class PreferencesRepository(private val context: Context) {
 
     val recentFiles: Flow<List<RecentFileEntry>> = context.dataStore.data.map { prefs ->
         parseRecentFiles(prefs[RECENT_FILES_KEY].orEmpty())
+    }
+
+    val shizukuForkIntegration: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[SHIZUKU_FORK_INTEGRATION_KEY] ?: false
+    }
+
+    val shizukuAuthToken: Flow<String> = context.dataStore.data.map { prefs ->
+        prefs[SHIZUKU_AUTH_TOKEN_KEY].orEmpty()
+    }
+
+    val shizukuPackage: Flow<String> = context.dataStore.data.map { prefs ->
+        prefs[SHIZUKU_PACKAGE_KEY].orEmpty()
+    }
+
+    val shizukuStartAction: Flow<String> = context.dataStore.data.map { prefs ->
+        prefs[SHIZUKU_START_ACTION_KEY].orEmpty()
+    }
+
+    val shizukuStopAction: Flow<String> = context.dataStore.data.map { prefs ->
+        prefs[SHIZUKU_STOP_ACTION_KEY].orEmpty()
+    }
+
+    val shizukuAutoStart: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[SHIZUKU_AUTO_START_KEY] ?: false
+    }
+
+    val shizukuAutoStop: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[SHIZUKU_AUTO_STOP_KEY] ?: false
+    }
+
+    suspend fun setShizukuForkIntegration(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[SHIZUKU_FORK_INTEGRATION_KEY] = enabled
+        }
+        syncBackupToDocuments()
+    }
+
+    suspend fun setShizukuAuthToken(token: String) {
+        context.dataStore.edit { prefs ->
+            prefs[SHIZUKU_AUTH_TOKEN_KEY] = token.trim()
+        }
+        syncBackupToDocuments()
+    }
+
+    suspend fun setShizukuPackage(packageName: String) {
+        context.dataStore.edit { prefs ->
+            prefs[SHIZUKU_PACKAGE_KEY] = packageName.trim()
+        }
+        syncBackupToDocuments()
+    }
+
+    suspend fun setShizukuStartAction(action: String) {
+        context.dataStore.edit { prefs ->
+            prefs[SHIZUKU_START_ACTION_KEY] = action.trim()
+        }
+        syncBackupToDocuments()
+    }
+
+    suspend fun setShizukuStopAction(action: String) {
+        context.dataStore.edit { prefs ->
+            prefs[SHIZUKU_STOP_ACTION_KEY] = action.trim()
+        }
+        syncBackupToDocuments()
+    }
+
+    suspend fun setShizukuAutoStart(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[SHIZUKU_AUTO_START_KEY] = enabled
+        }
+        syncBackupToDocuments()
+    }
+
+    suspend fun setShizukuAutoStop(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[SHIZUKU_AUTO_STOP_KEY] = enabled
+        }
+        syncBackupToDocuments()
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
@@ -372,6 +457,13 @@ class PreferencesRepository(private val context: Context) {
             )
         }
         root.put("recentFiles", filesArray)
+        root.put("shizukuForkIntegration", prefs[SHIZUKU_FORK_INTEGRATION_KEY] ?: false)
+        root.put("shizukuAuthToken", prefs[SHIZUKU_AUTH_TOKEN_KEY].orEmpty())
+        root.put("shizukuPackage", prefs[SHIZUKU_PACKAGE_KEY].orEmpty())
+        root.put("shizukuStartAction", prefs[SHIZUKU_START_ACTION_KEY].orEmpty())
+        root.put("shizukuStopAction", prefs[SHIZUKU_STOP_ACTION_KEY].orEmpty())
+        root.put("shizukuAutoStart", prefs[SHIZUKU_AUTO_START_KEY] ?: false)
+        root.put("shizukuAutoStop", prefs[SHIZUKU_AUTO_STOP_KEY] ?: false)
 
         root.toString(2)
     }
@@ -459,6 +551,27 @@ class PreferencesRepository(private val context: Context) {
             }
             if (recentFileEntries.isNotEmpty()) {
                 prefs[RECENT_FILES_KEY] = serializeRecentFiles(recentFileEntries.take(MAX_RECENT_FILES))
+            }
+            if (root.has("shizukuForkIntegration")) {
+                prefs[SHIZUKU_FORK_INTEGRATION_KEY] = root.optBoolean("shizukuForkIntegration", false)
+            }
+            if (root.has("shizukuAuthToken")) {
+                prefs[SHIZUKU_AUTH_TOKEN_KEY] = root.optString("shizukuAuthToken", "").trim()
+            }
+            if (root.has("shizukuPackage")) {
+                prefs[SHIZUKU_PACKAGE_KEY] = root.optString("shizukuPackage", "").trim()
+            }
+            if (root.has("shizukuStartAction")) {
+                prefs[SHIZUKU_START_ACTION_KEY] = root.optString("shizukuStartAction", "").trim()
+            }
+            if (root.has("shizukuStopAction")) {
+                prefs[SHIZUKU_STOP_ACTION_KEY] = root.optString("shizukuStopAction", "").trim()
+            }
+            if (root.has("shizukuAutoStart")) {
+                prefs[SHIZUKU_AUTO_START_KEY] = root.optBoolean("shizukuAutoStart", false)
+            }
+            if (root.has("shizukuAutoStop")) {
+                prefs[SHIZUKU_AUTO_STOP_KEY] = root.optBoolean("shizukuAutoStop", false)
             }
         }
 

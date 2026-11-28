@@ -189,10 +189,6 @@ class OpenWithViewModel(application: Application) : AndroidViewModel(application
                 _uiState.value = UiState.Error("Shizuku is not installed")
                 return
             }
-            is DispatcherViewModel.ShizukuUiState.NotRunning -> {
-                _uiState.value = UiState.Error("Shizuku is not running")
-                return
-            }
             is DispatcherViewModel.ShizukuUiState.NoPermission -> {
                 shizukuManager.requestPermission()
                 return
@@ -207,6 +203,31 @@ class OpenWithViewModel(application: Application) : AndroidViewModel(application
         _uiState.value = if (isAutoOpen) UiState.AutoOpening(app) else UiState.Enabling(app)
 
         viewModelScope.launch {
+            if (_shizukuUiState.value is DispatcherViewModel.ShizukuUiState.NotRunning) {
+                val preparedState = withContext(Dispatchers.IO) {
+                    shizukuManager.prepareForEnable(getApplication(), preferencesRepository)
+                }
+                when (preparedState) {
+                    is ShizukuManager.ShizukuState.NotRunning -> {
+                        _uiState.value = UiState.Error("Shizuku is not running")
+                        return@launch
+                    }
+                    is ShizukuManager.ShizukuState.NoPermission -> {
+                        shizukuManager.requestPermission()
+                        return@launch
+                    }
+                    is ShizukuManager.ShizukuState.Error -> {
+                        _uiState.value = UiState.Error("Shizuku error")
+                        return@launch
+                    }
+                    is ShizukuManager.ShizukuState.NotInstalled -> {
+                        _uiState.value = UiState.Error("Shizuku is not installed")
+                        return@launch
+                    }
+                    is ShizukuManager.ShizukuState.Ready -> { /* proceed */ }
+                }
+            }
+
             val result = withContext(Dispatchers.IO) {
                 shizukuManager.enablePackageAsync(app.packageName)
             }
@@ -230,7 +251,12 @@ class OpenWithViewModel(application: Application) : AndroidViewModel(application
             }
 
             when (val dispatchResult = linkRepository.dispatchFile(file, currentMode, app, resolvedComponent)) {
-                is LinkRepository.DispatchResult.Success -> _uiState.value = UiState.LaunchSuccess(app)
+                is LinkRepository.DispatchResult.Success -> {
+                    withContext(Dispatchers.IO) {
+                        shizukuManager.autoStopIfEnabled(getApplication(), preferencesRepository)
+                    }
+                    _uiState.value = UiState.LaunchSuccess(app)
+                }
                 is LinkRepository.DispatchResult.Failure -> _uiState.value = UiState.Error(dispatchResult.message)
             }
         }

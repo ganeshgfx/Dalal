@@ -5,7 +5,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,29 +25,43 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Error
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.PowerSettingsNew
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import ganesh.gfx.dalal.data.PreferencesRepository
+import ganesh.gfx.dalal.shizuku.ShizukuManager
 import ganesh.gfx.dalal.ui.viewmodel.DispatcherViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -78,6 +94,30 @@ fun SettingsScreen(
     val autoOpenFileRules by viewModel.preferencesRepository.autoOpenFileRules.collectAsState(
         initial = emptyList()
     )
+    val shizukuForkIntegration by viewModel.preferencesRepository.shizukuForkIntegration.collectAsState(
+        initial = false
+    )
+    val shizukuAuthToken by viewModel.preferencesRepository.shizukuAuthToken.collectAsState(
+        initial = ""
+    )
+    val shizukuPackage by viewModel.preferencesRepository.shizukuPackage.collectAsState(
+        initial = ""
+    )
+    val shizukuStartAction by viewModel.preferencesRepository.shizukuStartAction.collectAsState(
+        initial = ""
+    )
+    val shizukuStopAction by viewModel.preferencesRepository.shizukuStopAction.collectAsState(
+        initial = ""
+    )
+    val shizukuAutoStart by viewModel.preferencesRepository.shizukuAutoStart.collectAsState(
+        initial = false
+    )
+    val shizukuAutoStop by viewModel.preferencesRepository.shizukuAutoStop.collectAsState(
+        initial = false
+    )
+    var showAuthTokenDialog by remember { mutableStateOf(false) }
+    var showPackageDialog by remember { mutableStateOf(false) }
+    var showIntentsDialog by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -168,6 +208,179 @@ fun SettingsScreen(
                     leadingContent = {
                         Icon(Icons.Outlined.Info, contentDescription = null)
                     }
+                )
+            }
+
+            ListItem(
+                headlineContent = { Text("Start/Stop Integration") },
+                supportingContent = { Text("Use thedjchi/Shizuku intents to start and stop Shizuku") },
+                leadingContent = {
+                    Icon(Icons.Outlined.PowerSettingsNew, contentDescription = null)
+                },
+                trailingContent = {
+                    Switch(
+                        checked = shizukuForkIntegration,
+                        onCheckedChange = { enabled ->
+                            scope.launch(Dispatchers.IO) {
+                                viewModel.preferencesRepository.setShizukuForkIntegration(enabled)
+                            }
+                        }
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        scope.launch(Dispatchers.IO) {
+                            viewModel.preferencesRepository.setShizukuForkIntegration(!shizukuForkIntegration)
+                        }
+                    }
+            )
+
+            if (shizukuForkIntegration) {
+                val canStart = shizukuState is DispatcherViewModel.ShizukuUiState.NotRunning ||
+                    shizukuState is DispatcherViewModel.ShizukuUiState.Error
+                val canStop = shizukuState is DispatcherViewModel.ShizukuUiState.Ready ||
+                    shizukuState is DispatcherViewModel.ShizukuUiState.NoPermission
+
+                ListItem(
+                    headlineContent = { Text("Shizuku Service") },
+                    supportingContent = {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(top = 8.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    viewModel.startShizuku { ok ->
+                                        Toast.makeText(
+                                            context,
+                                            if (ok) "Start intent sent" else "Failed to send start intent",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                },
+                                enabled = canStart
+                            ) {
+                                Icon(Icons.Outlined.PlayArrow, contentDescription = null)
+                                Text("Start")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.stopShizuku { ok ->
+                                        Toast.makeText(
+                                            context,
+                                            if (ok) "Stop intent sent" else "Failed to send stop intent",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                },
+                                enabled = canStop
+                            ) {
+                                Icon(Icons.Outlined.Stop, contentDescription = null)
+                                Text("Stop")
+                            }
+                        }
+                    }
+                )
+
+                ListItem(
+                    headlineContent = { Text("Intent Auth Token") },
+                    supportingContent = {
+                        Text(
+                            if (shizukuAuthToken.isBlank()) {
+                                "Not set — copy auth token from Shizuku → View intents"
+                            } else {
+                                "Configured (${shizukuAuthToken.length} chars)"
+                            }
+                        )
+                    },
+                    leadingContent = {
+                        Icon(Icons.Outlined.Key, contentDescription = null)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showAuthTokenDialog = true }
+                )
+
+                val detectedPackage = remember(shizukuPackage, shizukuStartAction, shizukuState) {
+                    viewModel.resolveShizukuPackage(shizukuPackage, shizukuStartAction)
+                }
+                ListItem(
+                    headlineContent = { Text("Shizuku Package") },
+                    supportingContent = {
+                        Text(
+                            when {
+                                shizukuPackage.isNotBlank() -> shizukuPackage
+                                detectedPackage != null -> "Auto-detected: $detectedPackage"
+                                else -> "Not found — tap to set manually"
+                            }
+                        )
+                    },
+                    leadingContent = {
+                        Icon(Icons.Outlined.Apps, contentDescription = null)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showPackageDialog = true }
+                )
+
+                ListItem(
+                    headlineContent = { Text("Intent Actions") },
+                    supportingContent = {
+                        val startAct = shizukuStartAction.ifBlank { ShizukuManager.DEFAULT_START_ACTION }
+                        val stopAct = shizukuStopAction.ifBlank { ShizukuManager.DEFAULT_STOP_ACTION }
+                        Text("Start: $startAct\nStop: $stopAct")
+                    },
+                    leadingContent = {
+                        Icon(Icons.Outlined.Info, contentDescription = null)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showIntentsDialog = true }
+                )
+
+                ListItem(
+                    headlineContent = { Text("Auto-start when needed") },
+                    supportingContent = { Text("Start Shizuku automatically before enabling a disabled app") },
+                    trailingContent = {
+                        Switch(
+                            checked = shizukuAutoStart,
+                            onCheckedChange = { enabled ->
+                                scope.launch(Dispatchers.IO) {
+                                    viewModel.preferencesRepository.setShizukuAutoStart(enabled)
+                                }
+                            }
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            scope.launch(Dispatchers.IO) {
+                                viewModel.preferencesRepository.setShizukuAutoStart(!shizukuAutoStart)
+                            }
+                        }
+                )
+
+                ListItem(
+                    headlineContent = { Text("Auto-stop after launch") },
+                    supportingContent = { Text("Stop Shizuku automatically after enabling and launching an app") },
+                    trailingContent = {
+                        Switch(
+                            checked = shizukuAutoStop,
+                            onCheckedChange = { enabled ->
+                                scope.launch(Dispatchers.IO) {
+                                    viewModel.preferencesRepository.setShizukuAutoStop(enabled)
+                                }
+                            }
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            scope.launch(Dispatchers.IO) {
+                                viewModel.preferencesRepository.setShizukuAutoStop(!shizukuAutoStop)
+                            }
+                        }
                 )
             }
 
@@ -368,5 +581,141 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(32.dp))
         }
+    }
+
+    if (showAuthTokenDialog) {
+        var tokenInput by remember(shizukuAuthToken) { mutableStateOf(shizukuAuthToken) }
+        AlertDialog(
+            onDismissRequest = { showAuthTokenDialog = false },
+            title = { Text("Shizuku Auth Token") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Copy the auth extra value from thedjchi/Shizuku → View intents.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = tokenInput,
+                        onValueChange = { tokenInput = it },
+                        label = { Text("auth") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        scope.launch(Dispatchers.IO) {
+                            viewModel.preferencesRepository.setShizukuAuthToken(tokenInput)
+                        }
+                        showAuthTokenDialog = false
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAuthTokenDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showPackageDialog) {
+        var pkgInput by remember(shizukuPackage) { mutableStateOf(shizukuPackage) }
+        AlertDialog(
+            onDismissRequest = { showPackageDialog = false },
+            title = { Text("Shizuku Package") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Leave blank to auto-detect hidden or standard Shizuku package.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = pkgInput,
+                        onValueChange = { pkgInput = it },
+                        label = { Text("Package name") },
+                        placeholder = { Text("moe.shizuku.privileged.api") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        scope.launch(Dispatchers.IO) {
+                            viewModel.preferencesRepository.setShizukuPackage(pkgInput)
+                        }
+                        viewModel.refreshShizukuState()
+                        showPackageDialog = false
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPackageDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showIntentsDialog) {
+        var startInput by remember(shizukuStartAction) { mutableStateOf(shizukuStartAction) }
+        var stopInput by remember(shizukuStopAction) { mutableStateOf(shizukuStopAction) }
+        AlertDialog(
+            onDismissRequest = { showIntentsDialog = false },
+            title = { Text("Intent Actions") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Leave blank to use default Shizuku actions.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = startInput,
+                        onValueChange = { startInput = it },
+                        label = { Text("Start Action") },
+                        placeholder = { Text(ShizukuManager.DEFAULT_START_ACTION) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = stopInput,
+                        onValueChange = { stopInput = it },
+                        label = { Text("Stop Action") },
+                        placeholder = { Text(ShizukuManager.DEFAULT_STOP_ACTION) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        scope.launch(Dispatchers.IO) {
+                            viewModel.preferencesRepository.setShizukuStartAction(startInput)
+                            viewModel.preferencesRepository.setShizukuStopAction(stopInput)
+                        }
+                        showIntentsDialog = false
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showIntentsDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }

@@ -1,7 +1,6 @@
 package ganesh.gfx.dalal.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,9 +53,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ganesh.gfx.dalal.data.AppRepository
 import ganesh.gfx.dalal.domain.model.AutoOpenFileRule
 import ganesh.gfx.dalal.domain.model.FileMatchType
 import ganesh.gfx.dalal.domain.model.InstalledApp
+import ganesh.gfx.dalal.ui.components.LazyAppIcon
 import ganesh.gfx.dalal.ui.viewmodel.DispatcherViewModel
 import kotlinx.coroutines.launch
 
@@ -168,11 +169,10 @@ fun AutoOpenFilesScreen(
                             )
                         },
                         leadingContent = {
-                            val icon = targetApp?.icon
-                            if (icon != null) {
-                                Image(
-                                    bitmap = icon,
-                                    contentDescription = null,
+                            if (targetApp != null) {
+                                LazyAppIcon(
+                                    packageName = targetApp.packageName,
+                                    appRepository = viewModel.appRepository,
                                     modifier = Modifier.size(40.dp)
                                 )
                             } else {
@@ -308,6 +308,7 @@ fun AutoOpenFilesScreen(
         AutoOpenFileRuleEditorDialog(
             draft = draft,
             apps = apps,
+            appRepository = viewModel.appRepository,
             onSave = { rule ->
                 scope.launch {
                     viewModel.preferencesRepository.saveAutoOpenFileRule(rule)
@@ -323,6 +324,7 @@ fun AutoOpenFilesScreen(
 private fun AutoOpenFileRuleEditorDialog(
     draft: FileRuleEditorDraft,
     apps: List<InstalledApp>?,
+    appRepository: AppRepository,
     onSave: (AutoOpenFileRule) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -456,14 +458,11 @@ private fun AutoOpenFileRuleEditorDialog(
                                     )
                                 },
                                 leadingContent = {
-                                    val icon = app.icon
-                                    if (icon != null) {
-                                        Image(
-                                            bitmap = icon,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(36.dp)
-                                        )
-                                    }
+                                    LazyAppIcon(
+                                        packageName = app.packageName,
+                                        appRepository = appRepository,
+                                        modifier = Modifier.size(36.dp)
+                                    )
                                 },
                                 trailingContent = if (isCurrent) {
                                     {

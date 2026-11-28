@@ -1,7 +1,9 @@
 package ganesh.gfx.dalal.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,14 +13,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import ganesh.gfx.dalal.ui.components.PermissionStatus
@@ -27,9 +32,32 @@ import ganesh.gfx.dalal.ui.viewmodel.DispatcherViewModel
 @Composable
 fun SetupScreen(
     viewModel: DispatcherViewModel,
-    onNavigateToSettings: () -> Unit
+    onNavigateToSettings: () -> Unit,
+    onNavigateToDisableApps: () -> Unit
 ) {
     val shizukuState by viewModel.shizukuUiState.collectAsState()
+    val appsToDisable by viewModel.preferencesRepository.appsToDisable.collectAsState(
+        initial = emptySet()
+    )
+    val disableState by viewModel.disableAppsState.collectAsState()
+    val lastLaunchedApp by viewModel.lastLaunchedApp.collectAsState()
+    val context = LocalContext.current
+
+    LaunchedEffect(disableState) {
+        if (disableState is DispatcherViewModel.DisableAppsState.Completed) {
+            val result = disableState as DispatcherViewModel.DisableAppsState.Completed
+            val message = when {
+                result.errorMessage != null && result.disabledCount == 0 -> result.errorMessage
+                result.failedCount > 0 ->
+                    "Disabled ${result.disabledCount}, failed ${result.failedCount}: ${result.errorMessage.orEmpty()}"
+                result.disabledCount > 0 ->
+                    "Disabled ${result.disabledCount} ${if (result.disabledCount == 1) "app" else "apps"}"
+                else -> "All selected apps already disabled"
+            }
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            viewModel.clearDisableAppsState()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -81,8 +109,44 @@ fun SetupScreen(
 
         Spacer(modifier = Modifier.height(24.dp))
 
-        Button(onClick = onNavigateToSettings) {
-            Text("Settings")
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            FilledTonalButton(onClick = onNavigateToDisableApps) {
+                Text("Disable Apps")
+            }
+            Button(onClick = onNavigateToSettings) {
+                Text("Settings")
+            }
+        }
+
+        val lastApp = lastLaunchedApp
+        if (lastApp != null) {
+            Spacer(modifier = Modifier.height(12.dp))
+            val isBusy = disableState is DispatcherViewModel.DisableAppsState.Disabling ||
+                disableState is DispatcherViewModel.DisableAppsState.Enabling
+            Button(
+                onClick = { viewModel.disableSingleApp(lastApp) },
+                enabled = !isBusy
+            ) {
+                Text(if (isBusy) "Disabling…" else "Disable ${lastApp.appName}")
+            }
+        } else if (appsToDisable.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(12.dp))
+            val isDisabling = disableState is DispatcherViewModel.DisableAppsState.Disabling
+            Button(
+                onClick = { viewModel.disableSelectedApps() },
+                enabled = !isDisabling
+            ) {
+                Text(
+                    if (isDisabling) {
+                        val p = disableState as DispatcherViewModel.DisableAppsState.Disabling
+                        "Disabling ${p.current}/${p.total}…"
+                    } else {
+                        "Disable Selected (${appsToDisable.size})"
+                    }
+                )
+            }
         }
     }
 }

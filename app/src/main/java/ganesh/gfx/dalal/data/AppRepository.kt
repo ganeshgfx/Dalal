@@ -4,8 +4,10 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
+import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
+import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
@@ -23,11 +25,36 @@ import kotlinx.coroutines.withContext
  */
 class AppRepository(
     private val pm: PackageManager,
-    private val iconSizePx: Int = 144
+    private val iconSizePx: Int = 96
 ) {
 
     companion object {
         private const val TAG = "AppRepository"
+        private const val ICON_CACHE_MAX_ENTRIES = 300
+    }
+
+    private val iconCache = LruCache<String, ImageBitmap>(ICON_CACHE_MAX_ENTRIES)
+
+    fun getCachedIcon(packageName: String): ImageBitmap? = iconCache.get(packageName)
+
+    suspend fun loadIcon(packageName: String): ImageBitmap? {
+        iconCache.get(packageName)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            iconCache.get(packageName)?.let { return@withContext it }
+            val imageBitmap = try {
+                val appInfo = pm.getApplicationInfo(packageName, PackageManager.MATCH_DISABLED_COMPONENTS)
+                appInfo.loadIcon(pm)
+                    .toBitmap(width = iconSizePx, height = iconSizePx)
+                    .asImageBitmap()
+                    .apply { prepareToDraw() }
+            } catch (_: Exception) {
+                null
+            }
+            if (imageBitmap != null) {
+                iconCache.put(packageName, imageBitmap)
+            }
+            imageBitmap
+        }
     }
 
     private data class CandidateApp(
@@ -229,11 +256,10 @@ class AppRepository(
         }
     }
 
-    private fun loadScaledIcon(appInfo: android.content.pm.ApplicationInfo): ImageBitmap? {
+    private fun loadScaledIcon(appInfo: android.content.pm.ApplicationInfo): Bitmap? {
         return try {
             appInfo.loadIcon(pm)
                 .toBitmap(width = iconSizePx, height = iconSizePx)
-                .asImageBitmap()
         } catch (_: Exception) {
             null
         }
@@ -300,7 +326,7 @@ class AppRepository(
                             InstalledApp(
                                 packageName = appInfo.packageName,
                                 appName = appName,
-                                icon = loadScaledIcon(appInfo),
+                                icon = null,
                                 activityName = "",
                                 isEnabled = appInfo.enabled,
                                 enabledState = enabledState

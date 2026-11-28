@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Error
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.PauseCircle
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Stop
@@ -74,6 +75,7 @@ fun SettingsScreen(
     onNavigateToAutoOpenFiles: () -> Unit,
     onNavigateToAdditionalApps: () -> Unit,
     onNavigateToExcludedApps: () -> Unit,
+    onNavigateToDisableApps: () -> Unit,
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -86,6 +88,9 @@ fun SettingsScreen(
         initial = emptySet()
     )
     val excludedApps by viewModel.preferencesRepository.excludedApps.collectAsState(
+        initial = emptySet()
+    )
+    val appsToDisable by viewModel.preferencesRepository.appsToDisable.collectAsState(
         initial = emptySet()
     )
     val autoOpenRules by viewModel.preferencesRepository.autoOpenRules.collectAsState(
@@ -536,6 +541,29 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onNavigateToExcludedApps)
+            )
+
+            ListItem(
+                headlineContent = { Text("Disable Apps") },
+                supportingContent = {
+                    val count = appsToDisable.size
+                    Text(
+                        if (count == 0) {
+                            "Select apps to disable on demand via Shizuku"
+                        } else {
+                            "$count ${if (count == 1) "app" else "apps"} selected to disable"
+                        }
+                    )
+                },
+                leadingContent = {
+                    Icon(Icons.Outlined.PauseCircle, contentDescription = null)
+                },
+                trailingContent = {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onNavigateToDisableApps)
             )
 
             Spacer(modifier = Modifier.height(8.dp))

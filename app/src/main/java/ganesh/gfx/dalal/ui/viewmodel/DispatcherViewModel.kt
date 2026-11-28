@@ -2,6 +2,8 @@ package ganesh.gfx.dalal.ui.viewmodel
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import ganesh.gfx.dalal.data.AppRepository
@@ -51,11 +53,29 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
         data class Error(val message: String) : ShizukuUiState()
     }
 
+    sealed class DisableAppsState {
+        data object Idle : DisableAppsState()
+        data class Enabling(val appName: String) : DisableAppsState()
+        data class Disabling(val current: Int, val total: Int, val appName: String) : DisableAppsState()
+        data class Completed(
+            val disabledCount: Int,
+            val skippedCount: Int,
+            val failedCount: Int,
+            val errorMessage: String? = null
+        ) : DisableAppsState()
+    }
+
     private val _uiState = MutableStateFlow<UiState>(UiState.CheckingRule)
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
 
     private val _shizukuUiState = MutableStateFlow<ShizukuUiState>(ShizukuUiState.Checking)
     val shizukuUiState: StateFlow<ShizukuUiState> = _shizukuUiState.asStateFlow()
+
+    private val _disableAppsState = MutableStateFlow<DisableAppsState>(DisableAppsState.Idle)
+    val disableAppsState: StateFlow<DisableAppsState> = _disableAppsState.asStateFlow()
+
+    private val _lastLaunchedApp = MutableStateFlow<InstalledApp?>(null)
+    val lastLaunchedApp: StateFlow<InstalledApp?> = _lastLaunchedApp.asStateFlow()
 
     private var currentLink: IncomingLink? = null
     private var searchQuery = MutableStateFlow("")
@@ -349,5 +369,233 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
             }
             onResult(sent)
         }
+    }
+
+    fun clearDisableAppsState() {
+        _disableAppsState.value = DisableAppsState.Idle
+    }
+
+    fun clearLastLaunchedApp() {
+        _lastLaunchedApp.value = null
+    }
+
+    fun toggleAppToDisable(packageName: String) {
+        viewModelScope.launch {
+            preferencesRepository.toggleAppToDisable(packageName)
+        }
+    }
+
+    private fun isBusyWithManagedApps(): Boolean {
+        return _disableAppsState.value is DisableAppsState.Disabling ||
+            _disableAppsState.value is DisableAppsState.Enabling
+    }
+
+    /**
+     * Ensures Shizuku is ready (including auto-start if configured).
+     * Returns null when ready, empty string when permission was requested, or error message.
+     */
+    private suspend fun ensureShizukuReady(): String? {
+        when (_shizukuUiState.value) {
+            is ShizukuUiState.NotInstalled -> return "Shizuku is not installed"
+            is ShizukuUiState.NoPermission -> {
+                shizukuManager.requestPermission()
+                return ""
+            }
+            is ShizukuUiState.Error -> return "Shizuku error"
+            else -> Unit
+        }
+
+        if (_shizukuUiState.value is ShizukuUiState.NotRunning) {
+            val preparedState = withContext(Dispatchers.IO) {
+                shizukuManager.prepareForEnable(getApplication(), preferencesRepository)
+            }
+            when (preparedState) {
+                is ShizukuManager.ShizukuState.NotRunning -> return "Shizuku is not running"
+                is ShizukuManager.ShizukuState.NoPermission -> {
+                    shizukuManager.requestPermission()
+                    return ""
+                }
+                is ShizukuManager.ShizukuState.Error -> return "Shizuku error"
+                is ShizukuManager.ShizukuState.NotInstalled -> return "Shizuku is not installed"
+                is ShizukuManager.ShizukuState.Ready -> Unit
+            }
+        }
+        return null
+    }
+
+    fun launchManagedApp(app: InstalledApp) {
+        if (isBusyWithManagedApps()) return
+
+        viewModelScope.launch {
+            if (!app.isEnabled) {
+                val shizukuError = ensureShizukuReady()
+                if (shizukuError != null) {
+                    if (shizukuError.isNotEmpty()) {
+                        _disableAppsState.value = DisableAppsState.Completed(0, 0, 0, shizukuError)
+                    }
+                    return@launch
+                }
+
+                _disableAppsState.value = DisableAppsState.Enabling(app.appName)
+                val enableResult = withContext(Dispatchers.IO) {
+                    shizukuManager.enablePackageAsync(app.packageName)
+                }
+                if (!enableResult.success) {
+                    _disableAppsState.value = DisableAppsState.Completed(
+                        disabledCount = 0,
+                        skippedCount = 0,
+                        failedCount = 1,
+                        errorMessage = "Failed to enable ${app.appName}: ${enableResult.message}"
+                    )
+                    return@launch
+                }
+
+                withContext(Dispatchers.IO) {
+                    shizukuManager.autoStopIfEnabled(getApplication(), preferencesRepository)
+                }
+            }
+
+            val pm = getApplication<Application>().packageManager
+            val launchIntent = pm.getLaunchIntentForPackage(app.packageName)?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+
+            if (launchIntent == null) {
+                _disableAppsState.value = DisableAppsState.Completed(
+                    disabledCount = 0,
+                    skippedCount = 0,
+                    failedCount = 0,
+                    errorMessage = "${app.appName} has no launchable activity"
+                )
+                return@launch
+            }
+
+            try {
+                getApplication<Application>().startActivity(launchIntent)
+                _lastLaunchedApp.value = app.copy(isEnabled = true)
+                _disableAppsState.value = DisableAppsState.Idle
+            } catch (e: Exception) {
+                _disableAppsState.value = DisableAppsState.Completed(
+                    disabledCount = 0,
+                    skippedCount = 0,
+                    failedCount = 0,
+                    errorMessage = "Failed to open ${app.appName}: ${e.message}"
+                )
+            }
+        }
+    }
+
+    fun disableSingleApp(app: InstalledApp) {
+        if (isBusyWithManagedApps()) return
+
+        viewModelScope.launch {
+            disablePackages(listOf(app.packageName to app.appName), skippedCount = 0)
+        }
+    }
+
+    fun disableSelectedApps() {
+        if (isBusyWithManagedApps()) return
+
+        viewModelScope.launch {
+            val selectedPackages = preferencesRepository.appsToDisable.first()
+            if (selectedPackages.isEmpty()) {
+                _disableAppsState.value = DisableAppsState.Completed(
+                    disabledCount = 0,
+                    skippedCount = 0,
+                    failedCount = 0,
+                    errorMessage = "No apps selected"
+                )
+                return@launch
+            }
+
+            val pm = getApplication<Application>().packageManager
+            val toDisable = mutableListOf<Pair<String, String>>()
+            var skippedCount = 0
+
+            withContext(Dispatchers.IO) {
+                for (pkg in selectedPackages) {
+                    if (pkg == "ganesh.gfx.dalal") {
+                        skippedCount++
+                        continue
+                    }
+                    val appInfo = try {
+                        pm.getApplicationInfo(pkg, PackageManager.MATCH_DISABLED_COMPONENTS)
+                    } catch (_: PackageManager.NameNotFoundException) {
+                        skippedCount++
+                        continue
+                    }
+                    if (!appInfo.enabled) {
+                        skippedCount++
+                    } else {
+                        val label = runCatching { appInfo.loadLabel(pm).toString() }.getOrDefault(pkg)
+                        toDisable.add(pkg to label)
+                    }
+                }
+            }
+
+            if (toDisable.isEmpty()) {
+                _disableAppsState.value = DisableAppsState.Completed(
+                    disabledCount = 0,
+                    skippedCount = skippedCount,
+                    failedCount = 0
+                )
+                return@launch
+            }
+
+            disablePackages(toDisable, skippedCount)
+        }
+    }
+
+    private suspend fun disablePackages(
+        toDisable: List<Pair<String, String>>,
+        skippedCount: Int
+    ) {
+        val shizukuError = ensureShizukuReady()
+        if (shizukuError != null) {
+            if (shizukuError.isNotEmpty()) {
+                _disableAppsState.value = DisableAppsState.Completed(0, 0, 0, shizukuError)
+            }
+            return
+        }
+
+        var disabledCount = 0
+        var failedCount = 0
+        var firstError: String? = null
+        val disabledPackages = mutableSetOf<String>()
+
+        toDisable.forEachIndexed { index, (pkg, label) ->
+            _disableAppsState.value = DisableAppsState.Disabling(
+                current = index + 1,
+                total = toDisable.size,
+                appName = label
+            )
+            val result = withContext(Dispatchers.IO) {
+                shizukuManager.disablePackageAsync(pkg)
+            }
+            if (result.success) {
+                disabledCount++
+                disabledPackages.add(pkg)
+            } else {
+                failedCount++
+                if (firstError == null) {
+                    firstError = "$label: ${result.message}"
+                }
+            }
+        }
+
+        if (_lastLaunchedApp.value?.packageName in disabledPackages) {
+            _lastLaunchedApp.value = null
+        }
+
+        withContext(Dispatchers.IO) {
+            shizukuManager.autoStopIfEnabled(getApplication(), preferencesRepository)
+        }
+
+        _disableAppsState.value = DisableAppsState.Completed(
+            disabledCount = disabledCount,
+            skippedCount = skippedCount,
+            failedCount = failedCount,
+            errorMessage = firstError
+        )
     }
 }

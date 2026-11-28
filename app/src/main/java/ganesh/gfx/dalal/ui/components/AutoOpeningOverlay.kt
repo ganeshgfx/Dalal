@@ -12,8 +12,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import ganesh.gfx.dalal.domain.model.InstalledApp
 
@@ -22,6 +24,7 @@ fun AutoOpeningOverlay(
     app: InstalledApp,
     modifier: Modifier = Modifier
 ) {
+    val imageBitmap = remember(app.icon) { app.icon?.asImageBitmap() }
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
@@ -41,10 +44,9 @@ fun AutoOpeningOverlay(
                     color = MaterialTheme.colorScheme.primary,
                     strokeWidth = 3.dp
                 )
-                val icon = app.icon
-                if (icon != null) {
+                if (imageBitmap != null) {
                     Image(
-                        bitmap = icon,
+                        bitmap = imageBitmap,
                         contentDescription = app.appName,
                         modifier = Modifier.size(52.dp)
                     )

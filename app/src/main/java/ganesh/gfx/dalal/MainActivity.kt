@@ -18,6 +18,7 @@ import ganesh.gfx.dalal.data.PreferencesRepository
 import ganesh.gfx.dalal.ui.screens.AdditionalAppsScreen
 import ganesh.gfx.dalal.ui.screens.AutoOpenFilesScreen
 import ganesh.gfx.dalal.ui.screens.AutoOpenLinksScreen
+import ganesh.gfx.dalal.ui.screens.DisableAppsScreen
 import ganesh.gfx.dalal.ui.screens.ExcludedAppsScreen
 import ganesh.gfx.dalal.ui.screens.SettingsScreen
 import ganesh.gfx.dalal.ui.screens.SetupScreen
@@ -30,7 +31,8 @@ private enum class MainRoute {
     AUTO_OPEN_LINKS,
     AUTO_OPEN_FILES,
     ADDITIONAL_APPS,
-    EXCLUDED_APPS
+    EXCLUDED_APPS,
+    DISABLE_APPS
 }
 
 class MainActivity : ComponentActivity() {
@@ -56,13 +58,18 @@ class MainActivity : ComponentActivity() {
             }
             DalalTheme(darkTheme = darkTheme) {
                 var currentRoute by rememberSaveable { mutableStateOf(MainRoute.SETUP) }
+                var disableAppsReturnRoute by rememberSaveable { mutableStateOf(MainRoute.SETTINGS) }
 
                 when (currentRoute) {
                     MainRoute.SETUP -> {
                         Scaffold(modifier = Modifier.fillMaxSize()) { _ ->
                             SetupScreen(
                                 viewModel = viewModel,
-                                onNavigateToSettings = { currentRoute = MainRoute.SETTINGS }
+                                onNavigateToSettings = { currentRoute = MainRoute.SETTINGS },
+                                onNavigateToDisableApps = {
+                                    disableAppsReturnRoute = MainRoute.SETUP
+                                    currentRoute = MainRoute.DISABLE_APPS
+                                }
                             )
                         }
                     }
@@ -73,6 +80,10 @@ class MainActivity : ComponentActivity() {
                             onNavigateToAutoOpenFiles = { currentRoute = MainRoute.AUTO_OPEN_FILES },
                             onNavigateToAdditionalApps = { currentRoute = MainRoute.ADDITIONAL_APPS },
                             onNavigateToExcludedApps = { currentRoute = MainRoute.EXCLUDED_APPS },
+                            onNavigateToDisableApps = {
+                                disableAppsReturnRoute = MainRoute.SETTINGS
+                                currentRoute = MainRoute.DISABLE_APPS
+                            },
                             onBack = { currentRoute = MainRoute.SETUP }
                         )
                     }
@@ -98,6 +109,12 @@ class MainActivity : ComponentActivity() {
                         ExcludedAppsScreen(
                             viewModel = viewModel,
                             onBack = { currentRoute = MainRoute.SETTINGS }
+                        )
+                    }
+                    MainRoute.DISABLE_APPS -> {
+                        DisableAppsScreen(
+                            viewModel = viewModel,
+                            onBack = { currentRoute = disableAppsReturnRoute }
                         )
                     }
                 }

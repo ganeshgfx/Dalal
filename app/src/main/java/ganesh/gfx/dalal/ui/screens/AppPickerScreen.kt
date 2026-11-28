@@ -1,7 +1,6 @@
 package ganesh.gfx.dalal.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,7 +38,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ganesh.gfx.dalal.data.AppRepository
 import ganesh.gfx.dalal.domain.model.InstalledApp
+import ganesh.gfx.dalal.ui.components.LazyAppIcon
 import ganesh.gfx.dalal.ui.viewmodel.DispatcherViewModel
 import kotlinx.coroutines.launch
 
@@ -58,6 +59,7 @@ fun AdditionalAppsScreen(
         description = "Selected apps appear in the link sheet only if they support the opened link.",
         emptyText = "No matching enabled apps",
         selectedPackages = selectedPackages,
+        appRepository = viewModel.appRepository,
         loadApps = { viewModel.appRepository.getEnabledApps() },
         onToggleApp = { pkg ->
             scope.launch {
@@ -83,6 +85,7 @@ fun ExcludedAppsScreen(
         description = "Selected apps are hidden from the link sheet even if they support the link.",
         emptyText = "No matching apps",
         selectedPackages = selectedPackages,
+        appRepository = viewModel.appRepository,
         loadApps = { viewModel.appRepository.getEnabledApps(includeDisabled = true, includeLinkHandlers = true) },
         onToggleApp = { pkg ->
             scope.launch {
@@ -100,6 +103,7 @@ private fun AppPickerScreen(
     description: String,
     emptyText: String,
     selectedPackages: Set<String>,
+    appRepository: AppRepository,
     loadApps: suspend () -> List<InstalledApp>,
     onToggleApp: (String) -> Unit,
     onBack: () -> Unit
@@ -114,8 +118,11 @@ private fun AppPickerScreen(
         apps = loadApps()
     }
 
-    val filteredApps = remember(apps, query, selectedPackages) {
-        val list = apps ?: return@remember emptyList()
+    // Don't include selectedPackages in the remember key — selection changes should not
+    // trigger a full re-filter and re-sort of potentially hundreds of apps.
+    // The list is sorted by name only; checked state is read inline per-item (cheap set lookup).
+    val filteredApps = remember(apps, query) {
+        val list = apps ?: return@remember emptyList<InstalledApp>()
         val matching = if (query.isBlank()) {
             list
         } else {
@@ -124,10 +131,7 @@ private fun AppPickerScreen(
                     it.packageName.contains(query, ignoreCase = true)
             }
         }
-        matching.sortedWith(
-            compareByDescending<InstalledApp> { it.packageName in selectedPackages }
-                .thenBy { it.appName.lowercase() }
-        )
+        matching.sortedBy { it.appName.lowercase() }
     }
 
     Scaffold(
@@ -196,7 +200,7 @@ private fun AppPickerScreen(
                         .fillMaxWidth()
                         .weight(1f)
                 ) {
-                    items(filteredApps, key = { it.packageName }) { app ->
+                    items(filteredApps, key = { it.packageName }, contentType = { "app" }) { app ->
                         val isSelected = app.packageName in selectedPackages
                         ListItem(
                             headlineContent = {
@@ -214,14 +218,11 @@ private fun AppPickerScreen(
                                 )
                             },
                             leadingContent = {
-                                val icon = app.icon
-                                if (icon != null) {
-                                    Image(
-                                        bitmap = icon,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(40.dp)
-                                    )
-                                }
+                                LazyAppIcon(
+                                    packageName = app.packageName,
+                                    appRepository = appRepository,
+                                    modifier = Modifier.size(40.dp)
+                                )
                             },
                             trailingContent = {
                                 Checkbox(

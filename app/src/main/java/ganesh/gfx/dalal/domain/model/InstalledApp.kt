@@ -1,7 +1,7 @@
 package ganesh.gfx.dalal.domain.model
 
+import android.graphics.Bitmap
 import androidx.compose.runtime.Immutable
-import androidx.compose.ui.graphics.ImageBitmap
 
 /**
  * Represents a disabled or additional application that can handle a specific URI.
@@ -10,7 +10,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 data class InstalledApp(
     val packageName: String,
     val appName: String,
-    val icon: ImageBitmap?,
+    val icon: Bitmap?,
     val activityName: String,
     val isEnabled: Boolean,
     val enabledState: Int

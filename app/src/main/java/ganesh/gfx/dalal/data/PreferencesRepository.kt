@@ -44,6 +44,7 @@ class PreferencesRepository(private val context: Context) {
         private val THEME_KEY = stringPreferencesKey("theme_mode")
         private val ADDITIONAL_APPS_KEY = stringSetPreferencesKey("additional_apps")
         private val EXCLUDED_APPS_KEY = stringSetPreferencesKey("excluded_apps")
+        private val DISABLE_APPS_KEY = stringSetPreferencesKey("disable_apps")
         private val AUTO_OPEN_RULES_KEY = stringPreferencesKey("auto_open_rules")
         private val AUTO_OPEN_FILE_RULES_KEY = stringPreferencesKey("auto_open_file_rules")
         private val RECENT_LINKS_KEY = stringPreferencesKey("recent_links")
@@ -84,6 +85,10 @@ class PreferencesRepository(private val context: Context) {
 
     val excludedApps: Flow<Set<String>> = context.dataStore.data.map { prefs ->
         prefs[EXCLUDED_APPS_KEY] ?: emptySet()
+    }
+
+    val appsToDisable: Flow<Set<String>> = context.dataStore.data.map { prefs ->
+        prefs[DISABLE_APPS_KEY] ?: emptySet()
     }
 
     val autoOpenRules: Flow<List<AutoOpenRule>> = context.dataStore.data.map { prefs ->
@@ -209,6 +214,11 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun toggleExcludedApp(packageName: String) {
         togglePackageInSet(EXCLUDED_APPS_KEY, packageName)
+        syncBackupToDocuments()
+    }
+
+    suspend fun toggleAppToDisable(packageName: String) {
+        togglePackageInSet(DISABLE_APPS_KEY, packageName)
         syncBackupToDocuments()
     }
 
@@ -414,6 +424,7 @@ class PreferencesRepository(private val context: Context) {
         root.put("themeMode", prefs[THEME_KEY] ?: "system")
         root.put("additionalApps", JSONArray((prefs[ADDITIONAL_APPS_KEY] ?: emptySet()).sorted()))
         root.put("excludedApps", JSONArray((prefs[EXCLUDED_APPS_KEY] ?: emptySet()).sorted()))
+        root.put("disableApps", JSONArray((prefs[DISABLE_APPS_KEY] ?: emptySet()).sorted()))
 
         val rulesArray = JSONArray()
         parseRules(prefs[AUTO_OPEN_RULES_KEY].orEmpty()).forEach { rule ->
@@ -480,6 +491,7 @@ class PreferencesRepository(private val context: Context) {
 
         val additional = parseJsonStringSet(root.optJSONArray("additionalApps"))
         val excluded = parseJsonStringSet(root.optJSONArray("excludedApps"))
+        val disableApps = parseJsonStringSet(root.optJSONArray("disableApps"))
 
         val rules = mutableListOf<AutoOpenRule>()
         val rulesArray = root.optJSONArray("autoOpenRules")
@@ -544,6 +556,9 @@ class PreferencesRepository(private val context: Context) {
             }
             prefs[ADDITIONAL_APPS_KEY] = additional
             prefs[EXCLUDED_APPS_KEY] = excluded
+            if (root.has("disableApps")) {
+                prefs[DISABLE_APPS_KEY] = disableApps
+            }
             prefs[AUTO_OPEN_RULES_KEY] = serializeRules(rules)
             prefs[AUTO_OPEN_FILE_RULES_KEY] = serializeFileRules(fileRules)
             if (links.isNotEmpty()) {

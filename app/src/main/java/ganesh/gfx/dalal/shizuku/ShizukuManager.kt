@@ -337,14 +337,33 @@ class ShizukuManager(private val packageManager: PackageManager) {
      * Returns OperationResult. Caller should run on background thread.
      */
     fun enablePackage(packageName: String): OperationResult {
+        return runPackageOperation(packageName) { service, pkg, userId ->
+            service.enablePackage(pkg, userId)
+        }
+    }
+
+    /**
+     * Disable a package using Shizuku UserService.
+     * Returns OperationResult. Caller should run on background thread.
+     */
+    fun disablePackage(packageName: String): OperationResult {
+        return runPackageOperation(packageName) { service, pkg, userId ->
+            service.disablePackage(pkg, userId)
+        }
+    }
+
+    private inline fun runPackageOperation(
+        packageName: String,
+        operation: (IPackageManagerService, String, Int) -> OperationResult
+    ): OperationResult {
         val service = packageManagerService
             ?: return OperationResult(false, -1, "UserService not connected")
 
         val userId = Process.myUid() / 100_000
         return try {
-            service.enablePackage(packageName, userId)
+            operation(service, packageName, userId)
         } catch (e: Exception) {
-            Log.e(TAG, "enablePackage failed", e)
+            Log.e(TAG, "Package operation failed for $packageName", e)
             OperationResult(false, -1, "Exception: ${e.message}")
         }
     }
@@ -367,11 +386,28 @@ class ShizukuManager(private val packageManager: PackageManager) {
      * Suspend wrapper: binds service and waits for connection, then enables package.
      */
     suspend fun enablePackageAsync(packageName: String): OperationResult {
+        return runPackageOperationAsync(packageName) { service, pkg, userId ->
+            service.enablePackage(pkg, userId)
+        }
+    }
+
+    /**
+     * Suspend wrapper: binds service and waits for connection, then disables package.
+     */
+    suspend fun disablePackageAsync(packageName: String): OperationResult {
+        return runPackageOperationAsync(packageName) { service, pkg, userId ->
+            service.disablePackage(pkg, userId)
+        }
+    }
+
+    private suspend inline fun runPackageOperationAsync(
+        packageName: String,
+        operation: (IPackageManagerService, String, Int) -> OperationResult
+    ): OperationResult {
         if (_state.value != ShizukuState.Ready) {
             return OperationResult(false, -1, "Shizuku not ready: ${_state.value}")
         }
 
-        // Ensure service is bound
         if (!isBound) {
             val bound = awaitServiceBind()
             if (!bound) {
@@ -379,7 +415,7 @@ class ShizukuManager(private val packageManager: PackageManager) {
             }
         }
 
-        return enablePackage(packageName)
+        return runPackageOperation(packageName, operation)
     }
 
     suspend fun readFileAsync(path: String): String? {

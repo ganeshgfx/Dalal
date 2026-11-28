@@ -1,0 +1,525 @@
+package ganesh.gfx.dalal.ui.screens
+
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.PauseCircle
+import androidx.compose.material3.Button
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import ganesh.gfx.dalal.data.AppRepository
+import ganesh.gfx.dalal.domain.model.InstalledApp
+import ganesh.gfx.dalal.ui.components.LazyAppIcon
+import ganesh.gfx.dalal.ui.viewmodel.DispatcherViewModel
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DisableAppsScreen(
+    viewModel: DispatcherViewModel,
+    onBack: () -> Unit
+) {
+    var isSelectingApps by remember { mutableStateOf(false) }
+
+    BackHandler {
+        if (isSelectingApps) {
+            isSelectingApps = false
+        } else {
+            onBack()
+        }
+    }
+
+    val selectedPackages by viewModel.preferencesRepository.appsToDisable.collectAsState(
+        initial = emptySet()
+    )
+    val disableState by viewModel.disableAppsState.collectAsState()
+    val lastLaunchedApp by viewModel.lastLaunchedApp.collectAsState()
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var apps by remember { mutableStateOf<List<InstalledApp>?>(null) }
+    var query by remember { mutableStateOf("") }
+    val gridState = rememberLazyGridState()
+    val listState = rememberLazyListState()
+
+    suspend fun reloadApps() {
+        apps = viewModel.appRepository.getEnabledApps(
+            includeDisabled = true,
+            includeLinkHandlers = true
+        )
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                scope.launch { reloadApps() }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(disableState) {
+        if (disableState is DispatcherViewModel.DisableAppsState.Completed) {
+            val result = disableState as DispatcherViewModel.DisableAppsState.Completed
+            val message = when {
+                result.errorMessage != null && result.disabledCount == 0 -> result.errorMessage
+                result.failedCount > 0 ->
+                    "Disabled ${result.disabledCount}, failed ${result.failedCount}: ${result.errorMessage.orEmpty()}"
+                result.disabledCount > 0 ->
+                    "Disabled ${result.disabledCount} ${if (result.disabledCount == 1) "app" else "apps"}"
+                else -> "All selected apps already disabled"
+            }
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            viewModel.clearDisableAppsState()
+            reloadApps()
+        }
+    }
+
+    // Don't include selectedPackages in the remember key — selection changes should not
+    // trigger a full re-filter and re-sort of potentially hundreds of apps.
+    // The list is sorted by name only; checked state is read inline per-item (cheap set lookup).
+    val pickerApps = remember(apps, query, isSelectingApps) {
+        if (!isSelectingApps) return@remember emptyList()
+        val list = apps ?: return@remember emptyList<InstalledApp>()
+        val matching = if (query.isBlank()) {
+            list
+        } else {
+            list.filter {
+                it.appName.contains(query, ignoreCase = true) ||
+                    it.packageName.contains(query, ignoreCase = true)
+            }
+        }
+        matching.sortedBy { it.appName.lowercase() }
+    }
+
+    val selectedApps = remember(apps, selectedPackages, lastLaunchedApp, isSelectingApps) {
+        if (isSelectingApps) return@remember emptyList()
+        val list = apps ?: return@remember emptyList()
+        val lastPkg = lastLaunchedApp?.packageName
+        list.filter { !it.isEnabled || it.packageName in selectedPackages || it.packageName == lastPkg }
+            .sortedWith(
+                compareByDescending<InstalledApp> { it.isEnabled }
+                    .thenBy { it.appName.lowercase() }
+            )
+    }
+
+    val onToggleApp = remember(viewModel) { viewModel::toggleAppToDisable }
+    val onLaunchApp = remember(viewModel) { viewModel::launchManagedApp }
+
+    val enabledSelectedCount = remember(selectedApps) {
+        selectedApps.count { it.isEnabled }
+    }
+    val isBusy = disableState is DispatcherViewModel.DisableAppsState.Disabling ||
+        disableState is DispatcherViewModel.DisableAppsState.Enabling
+
+    val activeLastLaunched = remember(lastLaunchedApp, selectedApps) {
+        val last = lastLaunchedApp ?: return@remember null
+        selectedApps.firstOrNull { it.packageName == last.packageName && it.isEnabled }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(if (isSelectingApps) "Select Apps" else "Disable Apps") },
+                navigationIcon = {
+                    IconButton(
+                        onClick = {
+                            if (isSelectingApps) isSelectingApps = false else onBack()
+                        }
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    if (isSelectingApps) {
+                        TextButton(onClick = { isSelectingApps = false }) {
+                            Text("Done")
+                        }
+                    } else {
+                        IconButton(onClick = { isSelectingApps = true }) {
+                            Icon(Icons.Default.Add, contentDescription = "Select apps")
+                        }
+                    }
+                }
+            )
+        },
+        floatingActionButton = {
+            if (!isSelectingApps && enabledSelectedCount > 0) {
+                ExtendedFloatingActionButton(
+                    onClick = {
+                        if (!isBusy) {
+                            viewModel.disableSelectedApps()
+                        }
+                    },
+                    icon = { Icon(Icons.Outlined.PauseCircle, contentDescription = null) },
+                    text = {
+                        Text(
+                            if (isBusy) "Working…" else "Disable All ($enabledSelectedCount)"
+                        )
+                    }
+                )
+            }
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            if (isSelectingApps) {
+                Text(
+                    text = "Choose apps to add to your Disable Apps list.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Search apps") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+
+                if (apps == null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                } else if (pickerApps.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No matching apps",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        items(
+                            items = pickerApps,
+                            key = { it.packageName },
+                            contentType = { "picker_app" }
+                        ) { app ->
+                            val isSelected = app.packageName in selectedPackages
+                            PickerAppRow(
+                                app = app,
+                                appRepository = viewModel.appRepository,
+                                isSelected = isSelected,
+                                onToggle = onToggleApp
+                            )
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    text = "Tap an app to enable and open it. Tap Disable when you're done.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+
+                when (val state = disableState) {
+                    is DispatcherViewModel.DisableAppsState.Enabling -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                        ) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Text(
+                                text = "Enabling and opening ${state.appName}…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                    }
+                    is DispatcherViewModel.DisableAppsState.Disabling -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                        ) {
+                            LinearProgressIndicator(
+                                progress = { state.current.toFloat() / state.total.coerceAtLeast(1) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                text = "Disabling ${state.current} of ${state.total}: ${state.appName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                    }
+                    else -> Unit
+                }
+
+                if (activeLastLaunched != null && !isBusy) {
+                    ElevatedCard(
+                        colors = CardDefaults.elevatedCardColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = "Done using ${activeLastLaunched.appName}?",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                Text(
+                                    text = "Disable it again to save resources",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(onClick = { viewModel.clearLastLaunchedApp() }) {
+                                    Text("Keep")
+                                }
+                                Button(onClick = { viewModel.disableSingleApp(activeLastLaunched) }) {
+                                    Text("Disable")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (apps == null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                } else if (selectedApps.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "No apps added yet",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            FilledTonalButton(onClick = { isSelectingApps = true }) {
+                                Text("Select Apps")
+                            }
+                        }
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        state = gridState,
+                        columns = GridCells.Fixed(4),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 88.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(
+                            items = selectedApps,
+                            key = { it.packageName },
+                            contentType = { "grid_app" }
+                        ) { app ->
+                            DisableAppGridTile(
+                                app = app,
+                                appRepository = viewModel.appRepository,
+                                enabled = !isBusy,
+                                onLaunch = onLaunchApp,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val TileShape = RoundedCornerShape(16.dp)
+
+@Composable
+private fun PickerAppRow(
+    app: InstalledApp,
+    appRepository: AppRepository,
+    isSelected: Boolean,
+    onToggle: (String) -> Unit
+) {
+    val statusLabel = if (app.isEnabled) "Enabled" else "Disabled"
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onToggle(app.packageName) }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        LazyAppIcon(
+            packageName = app.packageName,
+            appRepository = appRepository,
+            modifier = Modifier.size(40.dp)
+        )
+        Spacer(modifier = Modifier.width(16.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = app.appName,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${app.packageName} • $statusLabel",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Checkbox(
+            checked = isSelected,
+            onCheckedChange = { onToggle(app.packageName) }
+        )
+    }
+}
+
+@Composable
+private fun DisableAppGridTile(
+    app: InstalledApp,
+    appRepository: AppRepository,
+    enabled: Boolean,
+    onLaunch: (InstalledApp) -> Unit,
+) {
+    val bgColor = if (app.isEnabled) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(color = bgColor, shape = TileShape)
+            .clickable(
+                enabled = enabled,
+                interactionSource = null,
+                indication = null,
+                onClick = { onLaunch(app) }
+            )
+            .padding(horizontal = 6.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        LazyAppIcon(
+            packageName = app.packageName,
+            appRepository = appRepository,
+            alpha = if (app.isEnabled) 1f else 0.5f,
+            modifier = Modifier.size(52.dp)
+        )
+        Text(
+            text = app.appName,
+            style = MaterialTheme.typography.labelSmall,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp),
+            color = if (app.isEnabled)
+                MaterialTheme.colorScheme.onSurface
+            else
+                MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}

@@ -1,6 +1,8 @@
 package ganesh.gfx.dalal.ui.components
 
+import android.graphics.Bitmap
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -35,25 +37,45 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import ganesh.gfx.dalal.domain.model.InstalledApp
 import kotlinx.coroutines.launch
+import android.graphics.Color as AndroidColor
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AutoOpeningOverlay(
     app: InstalledApp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hapticKey: Any? = app.packageName
 ) {
     val view = LocalView.current
     val imageBitmap = remember(app.icon) { app.icon?.asImageBitmap() }
+    val fallbackPrimary = MaterialTheme.colorScheme.primary
+    val targetAccent = remember(app.icon, fallbackPrimary) {
+        extractIconAccentColor(app.icon, fallbackPrimary)
+    }
+    val accentColor by animateColorAsState(
+        targetValue = targetAccent,
+        animationSpec = tween(durationMillis = 220),
+        label = "accent_color"
+    )
+    val containerColor = lerp(
+        MaterialTheme.colorScheme.surfaceContainerHigh,
+        accentColor,
+        0.10f
+    )
 
     val entranceScale = remember { Animatable(0.55f) }
     val entranceAlpha = remember { Animatable(0f) }
 
-    LaunchedEffect(app.packageName) {
+    LaunchedEffect(hapticKey) {
         view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+    }
+
+    LaunchedEffect(Unit) {
         launch {
             entranceAlpha.animateTo(
                 targetValue = 1f,
@@ -95,8 +117,6 @@ fun AutoOpeningOverlay(
         label = "pulse_two"
     )
 
-    val primaryColor = MaterialTheme.colorScheme.primary
-
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
@@ -111,15 +131,15 @@ fun AutoOpeningOverlay(
                 },
             contentAlignment = Alignment.Center
         ) {
-            // Subtle expanding pulse rings behind the wavy indicator
+            // Subtle expanding pulse rings tinted to the app icon
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val baseRadius = size.minDimension * 0.36f
                 val maxRadius = size.minDimension * 0.49f
                 listOf(pulseOne, pulseTwo).forEach { progress ->
                     val radius = baseRadius + (maxRadius - baseRadius) * progress
-                    val ringAlpha = (1f - progress) * 0.30f
+                    val ringAlpha = (1f - progress) * 0.32f
                     drawCircle(
-                        color = primaryColor.copy(alpha = ringAlpha),
+                        color = accentColor.copy(alpha = ringAlpha),
                         radius = radius,
                         style = Stroke(width = 2.5.dp.toPx() * (1f - progress * 0.5f))
                     )
@@ -129,14 +149,14 @@ fun AutoOpeningOverlay(
             // Material 3 Expressive circular wavy progress indicator outside the app icon
             CircularWavyProgressIndicator(
                 modifier = Modifier.size(112.dp),
-                color = primaryColor,
-                trackColor = primaryColor.copy(alpha = 0.18f)
+                color = accentColor,
+                trackColor = accentColor.copy(alpha = 0.20f)
             )
 
             // App icon centered inside
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                color = containerColor,
                 tonalElevation = 6.dp,
                 shadowElevation = 8.dp
             ) {
@@ -156,7 +176,7 @@ fun AutoOpeningOverlay(
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
                             contentDescription = app.appName,
-                            tint = primaryColor,
+                            tint = accentColor,
                             modifier = Modifier.size(34.dp)
                         )
                     }
@@ -164,4 +184,55 @@ fun AutoOpeningOverlay(
             }
         }
     }
+}
+
+private fun extractIconAccentColor(bitmap: Bitmap?, fallback: Color): Color {
+    if (bitmap == null || bitmap.width <= 0 || bitmap.height <= 0) return fallback
+
+    val bucketCount = 24
+    val bucketWeights = FloatArray(bucketCount)
+    val bucketHueSum = FloatArray(bucketCount)
+    val bucketSatSum = FloatArray(bucketCount)
+    val bucketValSum = FloatArray(bucketCount)
+
+    val stepX = (bitmap.width / 16).coerceAtLeast(1)
+    val stepY = (bitmap.height / 16).coerceAtLeast(1)
+    val hsv = FloatArray(3)
+
+    for (y in 0 until bitmap.height step stepY) {
+        for (x in 0 until bitmap.width step stepX) {
+            val pixel = bitmap.getPixel(x, y)
+            if (AndroidColor.alpha(pixel) < 128) continue
+
+            AndroidColor.colorToHSV(pixel, hsv)
+            val sat = hsv[1]
+            val value = hsv[2]
+            if (sat < 0.22f || value < 0.20f) continue
+            if (value > 0.96f && sat < 0.30f) continue
+
+            val bucket = ((hsv[0] / 360f) * bucketCount).toInt().coerceIn(0, bucketCount - 1)
+            val weight = sat * sat * value
+            bucketWeights[bucket] += weight
+            bucketHueSum[bucket] += hsv[0] * weight
+            bucketSatSum[bucket] += sat * weight
+            bucketValSum[bucket] += value * weight
+        }
+    }
+
+    var bestBucket = -1
+    var bestWeight = 0f
+    for (i in 0 until bucketCount) {
+        if (bucketWeights[i] > bestWeight) {
+            bestWeight = bucketWeights[i]
+            bestBucket = i
+        }
+    }
+
+    if (bestBucket == -1 || bestWeight <= 0f) return fallback
+
+    val avgHue = (bucketHueSum[bestBucket] / bestWeight).coerceIn(0f, 360f)
+    val avgSat = (bucketSatSum[bestBucket] / bestWeight).coerceIn(0.45f, 0.92f)
+    val avgVal = (bucketValSum[bestBucket] / bestWeight).coerceIn(0.55f, 0.92f)
+
+    return Color(AndroidColor.HSVToColor(floatArrayOf(avgHue, avgSat, avgVal)))
 }

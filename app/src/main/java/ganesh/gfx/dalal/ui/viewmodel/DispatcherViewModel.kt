@@ -175,12 +175,13 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
             }
 
             val additionalPackages = preferencesRepository.additionalApps.first()
+            val pinnedPackages = preferencesRepository.pinnedApps.first()
             val excludedPackages = preferencesRepository.excludedApps.first()
             val apps = withContext(Dispatchers.IO) {
                 appRepository.findHandlers(
                     uri = link.uri,
                     mimeType = queryMimeType,
-                    additionalPackages = additionalPackages,
+                    additionalPackages = additionalPackages + pinnedPackages,
                     excludedPackages = excludedPackages,
                     includeAllEnabled = includeAll
                 )
@@ -203,6 +204,12 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
 
     fun refreshApps() {
         discoverApps()
+    }
+
+    fun togglePinnedApp(packageName: String) {
+        viewModelScope.launch {
+            preferencesRepository.togglePinnedApp(packageName)
+        }
     }
 
     fun selectApp(app: InstalledApp, isAutoOpen: Boolean = false) {

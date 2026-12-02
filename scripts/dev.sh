@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# dev.sh — build, install, and launch Dalal (debug) on a connected Android device
+# dev.sh — build and install Dalal (debug) on a connected Android device
 #
 # Usage:
 #   ./scripts/dev.sh [-s SERIAL] [-l|--logs]
@@ -82,7 +82,7 @@ fi
 APP_ID=$(sed -n 's/.*applicationId = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -1)
 APP_ID="${APP_ID:-ganesh.gfx.dalal}"
 
-# ── Build, install, launch ────────────────────────────────────────────────────
+# ── Build & install ───────────────────────────────────────────────────────────
 echo "▶ Building debug APK …"
 ./gradlew assembleDebug --quiet
 
@@ -98,10 +98,7 @@ fi
 echo "▶ Installing on $DEVICE …"
 "$ADB" -s "$DEVICE" install -r "$APK_FILE"
 
-echo "▶ Launching ${APP_ID}/.MainActivity …"
-"$ADB" -s "$DEVICE" shell am start -n "${APP_ID}/.MainActivity"
-
-echo "✅ Running on $DEVICE."
+echo "✅ Installed on $DEVICE."
 
 if [[ "$SHOW_LOGS" == true ]]; then
     PID=$("$ADB" -s "$DEVICE" shell pidof -s "$APP_ID" 2>/dev/null || true)

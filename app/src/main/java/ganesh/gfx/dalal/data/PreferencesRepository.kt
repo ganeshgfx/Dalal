@@ -46,6 +46,7 @@ class PreferencesRepository(private val context: Context) {
     companion object {
         private val THEME_KEY = stringPreferencesKey("theme_mode")
         private val ADDITIONAL_APPS_KEY = stringSetPreferencesKey("additional_apps")
+        private val PINNED_APPS_KEY = stringSetPreferencesKey("pinned_apps")
         private val EXCLUDED_APPS_KEY = stringSetPreferencesKey("excluded_apps")
         private val DISABLE_APPS_KEY = stringSetPreferencesKey("disable_apps")
         private val AUTO_OPEN_RULES_KEY = stringPreferencesKey("auto_open_rules")
@@ -90,6 +91,10 @@ class PreferencesRepository(private val context: Context) {
 
     val additionalApps: Flow<Set<String>> = context.dataStore.data.map { prefs ->
         prefs[ADDITIONAL_APPS_KEY] ?: emptySet()
+    }
+
+    val pinnedApps: Flow<Set<String>> = context.dataStore.data.map { prefs ->
+        prefs[PINNED_APPS_KEY] ?: emptySet()
     }
 
     val excludedApps: Flow<Set<String>> = context.dataStore.data.map { prefs ->
@@ -273,6 +278,11 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun toggleAdditionalApp(packageName: String) {
         togglePackageInSet(ADDITIONAL_APPS_KEY, packageName)
+        syncBackupToDocuments()
+    }
+
+    suspend fun togglePinnedApp(packageName: String) {
+        togglePackageInSet(PINNED_APPS_KEY, packageName)
         syncBackupToDocuments()
     }
 
@@ -503,6 +513,7 @@ class PreferencesRepository(private val context: Context) {
         root.put("version", 1)
         root.put("themeMode", prefs[THEME_KEY] ?: "system")
         root.put("additionalApps", JSONArray((prefs[ADDITIONAL_APPS_KEY] ?: emptySet()).sorted()))
+        root.put("pinnedApps", JSONArray((prefs[PINNED_APPS_KEY] ?: emptySet()).sorted()))
         root.put("excludedApps", JSONArray((prefs[EXCLUDED_APPS_KEY] ?: emptySet()).sorted()))
         root.put("disableApps", JSONArray((prefs[DISABLE_APPS_KEY] ?: emptySet()).sorted()))
 
@@ -576,6 +587,7 @@ class PreferencesRepository(private val context: Context) {
         }
 
         val additional = parseJsonStringSet(root.optJSONArray("additionalApps"))
+        val pinned = parseJsonStringSet(root.optJSONArray("pinnedApps"))
         val excluded = parseJsonStringSet(root.optJSONArray("excludedApps"))
         val disableApps = parseJsonStringSet(root.optJSONArray("disableApps"))
 
@@ -641,6 +653,9 @@ class PreferencesRepository(private val context: Context) {
                 ThemeMode.DARK -> "dark"
             }
             prefs[ADDITIONAL_APPS_KEY] = additional
+            if (root.has("pinnedApps")) {
+                prefs[PINNED_APPS_KEY] = pinned
+            }
             prefs[EXCLUDED_APPS_KEY] = excluded
             if (root.has("disableApps")) {
                 prefs[DISABLE_APPS_KEY] = disableApps

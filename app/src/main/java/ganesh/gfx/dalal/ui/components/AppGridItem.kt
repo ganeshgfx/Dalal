@@ -1,8 +1,10 @@
 package ganesh.gfx.dalal.ui.components
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -35,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import ganesh.gfx.dalal.data.AppRepository
 import ganesh.gfx.dalal.domain.model.InstalledApp
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AppGridItem(
     appName: String,
@@ -43,16 +47,22 @@ fun AppGridItem(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     packageName: String? = null,
-    appRepository: AppRepository? = null
+    appRepository: AppRepository? = null,
+    onLongClick: (() -> Unit)? = null
 ) {
     val imageBitmap = remember(icon) { icon?.asImageBitmap() }
+    val shape = RoundedCornerShape(16.dp)
     Surface(
-        onClick = onClick,
-        enabled = enabled,
         modifier = modifier
             .fillMaxWidth()
+            .clip(shape)
+            .combinedClickable(
+                enabled = enabled,
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .semantics { contentDescription = "Open with $appName" },
-        shape = RoundedCornerShape(16.dp),
+        shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh
     ) {
         Column(
@@ -157,20 +167,25 @@ fun ExpandableSectionHeader(
 }
 
 fun LazyGridScope.categorizedAppSections(
+    pinnedApps: List<InstalledApp> = emptyList(),
     supportedApps: List<InstalledApp>,
     userApps: List<InstalledApp>,
     systemApps: List<InstalledApp>,
+    pinnedExpanded: Boolean = true,
     supportedExpanded: Boolean,
     userAppsExpanded: Boolean,
     systemAppsExpanded: Boolean,
+    onTogglePinned: () -> Unit = {},
     onToggleSupported: () -> Unit,
     onToggleUserApps: () -> Unit,
     onToggleSystemApps: () -> Unit,
     enabled: Boolean,
     appRepository: AppRepository,
-    onAppClick: (InstalledApp) -> Unit
+    onAppClick: (InstalledApp) -> Unit,
+    onAppLongClick: ((InstalledApp) -> Unit)? = null
 ) {
     val sections = listOf(
+        SectionData("Pinned apps", "__header_pinned__", pinnedApps, pinnedExpanded, onTogglePinned),
         SectionData("Supported apps", "__header_supported__", supportedApps, supportedExpanded, onToggleSupported),
         SectionData("User installed apps", "__header_user__", userApps, userAppsExpanded, onToggleUserApps),
         SectionData("System apps", "__header_system__", systemApps, systemAppsExpanded, onToggleSystemApps)
@@ -196,7 +211,8 @@ fun LazyGridScope.categorizedAppSections(
                     onClick = { onAppClick(app) },
                     enabled = enabled,
                     packageName = app.packageName,
-                    appRepository = appRepository
+                    appRepository = appRepository,
+                    onLongClick = onAppLongClick?.let { callback -> { callback(app) } }
                 )
             }
         }

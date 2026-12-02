@@ -120,6 +120,12 @@ class OpenWithViewModel(application: Application) : AndroidViewModel(application
         discoverApps()
     }
 
+    fun togglePinnedApp(packageName: String) {
+        viewModelScope.launch {
+            preferencesRepository.togglePinnedApp(packageName)
+        }
+    }
+
     private fun discoverApps() {
         val file = currentFile ?: return
         val currentMode = _mode.value
@@ -146,12 +152,13 @@ class OpenWithViewModel(application: Application) : AndroidViewModel(application
             }
 
             val additionalPackages = preferencesRepository.additionalApps.first()
+            val pinnedPackages = preferencesRepository.pinnedApps.first()
             val excludedPackages = preferencesRepository.excludedApps.first()
             val apps = withContext(Dispatchers.IO) {
                 appRepository.findFileHandlers(
                     file = file,
                     mode = currentMode,
-                    additionalPackages = additionalPackages,
+                    additionalPackages = additionalPackages + pinnedPackages,
                     excludedPackages = excludedPackages,
                     includeAllEnabled = includeAll
                 )

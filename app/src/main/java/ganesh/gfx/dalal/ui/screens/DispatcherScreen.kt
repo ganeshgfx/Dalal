@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import ganesh.gfx.dalal.domain.model.IncomingLink
 import ganesh.gfx.dalal.ui.components.AppGridItem
 import ganesh.gfx.dalal.ui.components.AutoOpeningOverlay
+import ganesh.gfx.dalal.ui.components.ExpandableSectionHeader
 import ganesh.gfx.dalal.ui.components.LoadingIndicator
 import ganesh.gfx.dalal.ui.components.ShowAllAppsGridItem
 import ganesh.gfx.dalal.ui.components.categorizedAppSections
@@ -66,6 +68,8 @@ fun DispatcherScreen(
     val filteredApps by viewModel.filteredApps.collectAsState()
     val showAllApps by viewModel.showAllApps.collectAsState()
     val searchQuery by viewModel.query.collectAsState()
+    val pinnedPackages by viewModel.preferencesRepository.pinnedApps.collectAsState(initial = emptySet())
+    var pinnedExpanded by remember { mutableStateOf(true) }
     var supportedExpanded by remember { mutableStateOf(true) }
     var userAppsExpanded by remember { mutableStateOf(true) }
     var systemAppsExpanded by remember { mutableStateOf(false) }
@@ -153,12 +157,15 @@ fun DispatcherScreen(
                             if (showAllApps) {
                                 val isSearching = searchQuery.isNotBlank()
                                 categorizedAppSections(
-                                    supportedApps = filteredApps.filter { it.isSupported },
-                                    userApps = filteredApps.filter { !it.isSupported && !it.isSystemApp },
-                                    systemApps = filteredApps.filter { !it.isSupported && it.isSystemApp },
+                                    pinnedApps = filteredApps.filter { it.packageName in pinnedPackages },
+                                    supportedApps = filteredApps.filter { it.packageName !in pinnedPackages && it.isSupported },
+                                    userApps = filteredApps.filter { it.packageName !in pinnedPackages && !it.isSupported && !it.isSystemApp },
+                                    systemApps = filteredApps.filter { it.packageName !in pinnedPackages && !it.isSupported && it.isSystemApp },
+                                    pinnedExpanded = pinnedExpanded || isSearching,
                                     supportedExpanded = supportedExpanded || isSearching,
                                     userAppsExpanded = userAppsExpanded || isSearching,
                                     systemAppsExpanded = systemAppsExpanded || isSearching,
+                                    onTogglePinned = { pinnedExpanded = !pinnedExpanded },
                                     onToggleSupported = { supportedExpanded = !supportedExpanded },
                                     onToggleUserApps = { userAppsExpanded = !userAppsExpanded },
                                     onToggleSystemApps = { systemAppsExpanded = !systemAppsExpanded },
@@ -167,11 +174,49 @@ fun DispatcherScreen(
                                     onAppClick = { app ->
                                         view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                                         viewModel.selectApp(app)
+                                    },
+                                    onAppLongClick = { app ->
+                                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                        viewModel.togglePinnedApp(app.packageName)
                                     }
                                 )
                             } else {
+                                val pinnedApps = filteredApps.filter { it.packageName in pinnedPackages }
+                                val unpinnedApps = filteredApps.filter { it.packageName !in pinnedPackages }
+                                if (pinnedApps.isNotEmpty()) {
+                                    item(key = "__header_pinned__", span = { GridItemSpan(4) }) {
+                                        ExpandableSectionHeader(
+                                            title = "Pinned apps",
+                                            count = pinnedApps.size,
+                                            expanded = pinnedExpanded,
+                                            onToggle = { pinnedExpanded = !pinnedExpanded }
+                                        )
+                                    }
+                                    if (pinnedExpanded) {
+                                        items(
+                                            items = pinnedApps,
+                                            key = { it.packageName }
+                                        ) { app ->
+                                            AppGridItem(
+                                                appName = app.appName,
+                                                icon = app.icon,
+                                                onClick = {
+                                                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                                    viewModel.selectApp(app)
+                                                },
+                                                enabled = true,
+                                                packageName = app.packageName,
+                                                appRepository = viewModel.appRepository,
+                                                onLongClick = {
+                                                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                                    viewModel.togglePinnedApp(app.packageName)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
                                 items(
-                                    items = filteredApps,
+                                    items = unpinnedApps,
                                     key = { it.packageName }
                                 ) { app ->
                                     AppGridItem(
@@ -183,7 +228,11 @@ fun DispatcherScreen(
                                         },
                                         enabled = true,
                                         packageName = app.packageName,
-                                        appRepository = viewModel.appRepository
+                                        appRepository = viewModel.appRepository,
+                                        onLongClick = {
+                                            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                            viewModel.togglePinnedApp(app.packageName)
+                                        }
                                     )
                                 }
                                 item(key = "__show_all__") {

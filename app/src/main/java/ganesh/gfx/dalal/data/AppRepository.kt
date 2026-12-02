@@ -209,6 +209,7 @@ class AppRepository(
         }
 
         if (includeAllEnabled) {
+            val interactivePackages = getInteractivePackages()
             val installedApps = try {
                 pm.getInstalledApplications(PackageManager.MATCH_DISABLED_COMPONENTS)
             } catch (e: Exception) {
@@ -218,6 +219,10 @@ class AppRepository(
             for (appInfo in installedApps) {
                 val packageName = appInfo.packageName
                 if (packageName == "ganesh.gfx.dalal" || packageName in excludedPackages || packageName in seenPackages) {
+                    continue
+                }
+                val isSystemApp = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                if (isSystemApp && packageName !in interactivePackages) {
                     continue
                 }
                 val enabledState = if (appInfo.enabled) {
@@ -320,6 +325,29 @@ class AppRepository(
     }
 
     /**
+     * Returns package names of apps with a launcher activity or exported VIEW/SEND handler,
+     * used to filter out non-interactive system packages (overlays, providers, APEX, etc.).
+     */
+    private fun getInteractivePackages(): Set<String> {
+        val flags = PackageManager.MATCH_DISABLED_COMPONENTS
+        val queries = listOf(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
+            Intent(Intent.ACTION_SEND).apply { type = "*/*" },
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply { type = "*/*" },
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")),
+            Intent(Intent.ACTION_VIEW).apply { setDataAndType(Uri.parse("content://"), "*/*") }
+        )
+        return queries.flatMapTo(HashSet()) { intent ->
+            try {
+                pm.queryIntentActivities(intent, flags)
+                    .mapNotNull { it.activityInfo?.takeIf { info -> info.exported }?.packageName }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+    }
+
+    /**
      * Returns package names of all currently disabled applications (excluding Dalal itself).
      */
     suspend fun getDisabledPackageNames(): Set<String> = withContext(Dispatchers.IO) {
@@ -371,6 +399,12 @@ class AppRepository(
                     emptySet()
                 }
 
+                val interactivePackages: Set<String> = if (includeAll) {
+                    getInteractivePackages()
+                } else {
+                    emptySet()
+                }
+
                 val installedApps = pm.getInstalledApplications(flags)
                     .mapNotNull { appInfo ->
                         if (appInfo.packageName == "ganesh.gfx.dalal") return@mapNotNull null
@@ -378,6 +412,10 @@ class AppRepository(
                             val isLaunchable = pm.getLaunchIntentForPackage(appInfo.packageName) != null
                             val isSupported = isLaunchable || appInfo.packageName in linkHandlerPackages
                             if (!includeAll && !isSupported) {
+                                return@mapNotNull null
+                            }
+                            val isSystemApp = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                            if (includeAll && isSystemApp && !isSupported && appInfo.packageName !in interactivePackages) {
                                 return@mapNotNull null
                             }
                             Triple(appInfo, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, isSupported)

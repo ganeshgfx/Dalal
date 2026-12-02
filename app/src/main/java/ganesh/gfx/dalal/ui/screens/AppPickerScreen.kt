@@ -1,7 +1,10 @@
 package ganesh.gfx.dalal.ui.screens
 
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ganesh.gfx.dalal.data.AppRepository
@@ -53,6 +57,9 @@ fun AdditionalAppsScreen(
     val selectedPackages by viewModel.preferencesRepository.additionalApps.collectAsState(
         initial = emptySet()
     )
+    val pinnedPackages by viewModel.preferencesRepository.pinnedApps.collectAsState(
+        initial = emptySet()
+    )
     val scope = rememberCoroutineScope()
 
     AppPickerScreen(
@@ -60,6 +67,7 @@ fun AdditionalAppsScreen(
         description = "Selected apps appear in the link sheet only if they support the opened link.",
         emptyText = "No matching enabled apps",
         selectedPackages = selectedPackages,
+        pinnedPackages = pinnedPackages,
         appRepository = viewModel.appRepository,
         loadApps = {
             viewModel.appRepository.getEnabledApps(
@@ -70,6 +78,11 @@ fun AdditionalAppsScreen(
         onToggleApp = { pkg ->
             scope.launch {
                 viewModel.preferencesRepository.toggleAdditionalApp(pkg)
+            }
+        },
+        onLongClickApp = { pkg ->
+            scope.launch {
+                viewModel.preferencesRepository.togglePinnedApp(pkg)
             }
         },
         onBack = onBack
@@ -109,15 +122,18 @@ private fun AppPickerScreen(
     description: String,
     emptyText: String,
     selectedPackages: Set<String>,
+    pinnedPackages: Set<String> = emptySet(),
     appRepository: AppRepository,
     loadApps: suspend () -> List<InstalledApp>,
     onToggleApp: (String) -> Unit,
+    onLongClickApp: ((String) -> Unit)? = null,
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
 
     var apps by remember { mutableStateOf<List<InstalledApp>?>(null) }
     var query by remember { mutableStateOf("") }
+    var pinnedExpanded by remember { mutableStateOf(true) }
     var supportedExpanded by remember { mutableStateOf(true) }
     var userAppsExpanded by remember { mutableStateOf(true) }
     var systemAppsExpanded by remember { mutableStateOf(false) }
@@ -203,10 +219,12 @@ private fun AppPickerScreen(
                     )
                 }
             } else {
-                val supportedApps = filteredApps.filter { it.isSupported }
-                val userApps = filteredApps.filter { !it.isSupported && !it.isSystemApp }
-                val systemApps = filteredApps.filter { !it.isSupported && it.isSystemApp }
-                val showSections = userApps.isNotEmpty() || systemApps.isNotEmpty()
+                val view = LocalView.current
+                val pinnedApps = filteredApps.filter { it.packageName in pinnedPackages }
+                val supportedApps = filteredApps.filter { it.packageName !in pinnedPackages && it.isSupported }
+                val userApps = filteredApps.filter { it.packageName !in pinnedPackages && !it.isSupported && !it.isSystemApp }
+                val systemApps = filteredApps.filter { it.packageName !in pinnedPackages && !it.isSupported && it.isSystemApp }
+                val showSections = pinnedApps.isNotEmpty() || userApps.isNotEmpty() || systemApps.isNotEmpty()
                 val isSearching = query.isNotBlank()
 
                 LazyColumn(
@@ -220,11 +238,20 @@ private fun AppPickerScreen(
                                 app = app,
                                 isSelected = app.packageName in selectedPackages,
                                 appRepository = appRepository,
-                                onToggle = { onToggleApp(app.packageName) }
+                                onToggle = { onToggleApp(app.packageName) },
+                                onLongClick = onLongClickApp?.let { callback ->
+                                    {
+                                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                        callback(app.packageName)
+                                    }
+                                }
                             )
                         }
                     } else {
                         val sections = listOf(
+                            Triple("Pinned apps", pinnedApps, pinnedExpanded || isSearching) to {
+                                pinnedExpanded = !pinnedExpanded
+                            },
                             Triple("Supported apps", supportedApps, supportedExpanded || isSearching) to {
                                 supportedExpanded = !supportedExpanded
                             },
@@ -253,7 +280,13 @@ private fun AppPickerScreen(
                                         app = app,
                                         isSelected = app.packageName in selectedPackages,
                                         appRepository = appRepository,
-                                        onToggle = { onToggleApp(app.packageName) }
+                                        onToggle = { onToggleApp(app.packageName) },
+                                        onLongClick = onLongClickApp?.let { callback ->
+                                            {
+                                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                                callback(app.packageName)
+                                            }
+                                        }
                                     )
                                 }
                             }
@@ -265,12 +298,14 @@ private fun AppPickerScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AppPickerRow(
     app: InstalledApp,
     isSelected: Boolean,
     appRepository: AppRepository,
-    onToggle: () -> Unit
+    onToggle: () -> Unit,
+    onLongClick: (() -> Unit)? = null
 ) {
     ListItem(
         headlineContent = {
@@ -302,6 +337,9 @@ private fun AppPickerRow(
         },
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onToggle)
+            .combinedClickable(
+                onClick = onToggle,
+                onLongClick = onLongClick
+            )
     )
 }

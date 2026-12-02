@@ -54,6 +54,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -68,6 +70,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
@@ -77,6 +82,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import ganesh.gfx.dalal.data.AppRepository
+import ganesh.gfx.dalal.domain.FuzzySearch
 import ganesh.gfx.dalal.domain.model.InstalledApp
 import ganesh.gfx.dalal.receiver.AppShortcutHelper
 import ganesh.gfx.dalal.ui.components.LazyAppIcon
@@ -96,9 +102,14 @@ fun DisableAppsScreen(
     initialSelecting: Boolean = false
 ) {
     var isSelectingApps by rememberSaveable { mutableStateOf(initialSelecting) }
+    var isSearching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
 
-    BackHandler(enabled = isSelectingApps || onBack != null) {
-        if (isSelectingApps && !initialSelecting) {
+    BackHandler(enabled = isSelectingApps || isSearching || onBack != null) {
+        if (isSearching) {
+            isSearching = false
+            query = ""
+        } else if (isSelectingApps && !initialSelecting) {
             isSelectingApps = false
         } else {
             onBack?.invoke()
@@ -122,7 +133,6 @@ fun DisableAppsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var apps by remember { mutableStateOf<List<InstalledApp>?>(null) }
-    var query by remember { mutableStateOf("") }
     var menuApp by remember { mutableStateOf<InstalledApp?>(null) }
     var showRestoreWidgetsDialog by remember { mutableStateOf(false) }
     var activeWidgetPackages by remember {
@@ -179,15 +189,16 @@ fun DisableAppsScreen(
     val pickerApps = remember(apps, query, isSelectingApps) {
         if (!isSelectingApps) return@remember emptyList()
         val list = apps ?: return@remember emptyList<InstalledApp>()
-        val matching = if (query.isBlank()) {
-            list
+        if (query.isBlank()) {
+            list.sortedBy { it.appName.lowercase() }
         } else {
-            list.filter {
-                it.appName.contains(query, ignoreCase = true) ||
-                    it.packageName.contains(query, ignoreCase = true)
-            }
+            list.mapNotNull { app -> FuzzySearch.scoreApp(query, app)?.let { app to it } }
+                .sortedWith(
+                    compareByDescending<Pair<InstalledApp, Int>> { it.second }
+                        .thenBy { it.first.appName.lowercase() }
+                )
+                .map { it.first }
         }
-        matching.sortedBy { it.appName.lowercase() }
     }
 
     val selectedApps = remember(apps, selectedPackages, lastLaunchedApp, isSelectingApps) {
@@ -199,6 +210,20 @@ fun DisableAppsScreen(
                 compareByDescending<InstalledApp> { it.isEnabled }
                     .thenBy { it.appName.lowercase() }
             )
+    }
+
+    val filteredSelectedApps = remember(selectedApps, query) {
+        if (query.isBlank()) {
+            selectedApps
+        } else {
+            selectedApps.mapNotNull { app -> FuzzySearch.scoreApp(query, app)?.let { app to it } }
+                .sortedWith(
+                    compareByDescending<Pair<InstalledApp, Int>> { it.second }
+                        .thenByDescending { it.first.isEnabled }
+                        .thenBy { it.first.appName.lowercase() }
+                )
+                .map { it.first }
+        }
     }
 
     val onToggleApp = remember(viewModel) { viewModel::toggleAppToDisable }
@@ -215,9 +240,19 @@ fun DisableAppsScreen(
         selectedApps.firstOrNull { it.packageName == last.packageName && it.isEnabled }
     }
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
+    val searchFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(isSelectingApps) {
         scrollBehavior.state.heightOffset = 0f
+        isSearching = false
+        query = ""
+    }
+
+    LaunchedEffect(isSearching) {
+        if (isSearching) {
+            scrollBehavior.state.heightOffset = 0f
+            searchFocusRequester.requestFocus()
+        }
     }
 
     Scaffold(
@@ -226,12 +261,35 @@ fun DisableAppsScreen(
             val homeTitle = if (onNavigateToSettings != null) "Dalal" else "Disable Apps"
             TopAppBar(
                 scrollBehavior = scrollBehavior,
-                title = { Text(if (isSelectingApps) "Select Apps" else homeTitle) },
+                title = {
+                    if (!isSelectingApps && isSearching) {
+                        TextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            placeholder = { Text("Search apps") },
+                            singleLine = true,
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(searchFocusRequester)
+                        )
+                    } else {
+                        Text(if (isSelectingApps) "Select Apps" else homeTitle)
+                    }
+                },
                 navigationIcon = {
-                    if (isSelectingApps || onBack != null) {
+                    if (isSearching || isSelectingApps || onBack != null) {
                         IconButton(
                             onClick = {
-                                if (isSelectingApps && !initialSelecting) {
+                                if (isSearching) {
+                                    isSearching = false
+                                    query = ""
+                                } else if (isSelectingApps && !initialSelecting) {
                                     isSelectingApps = false
                                 } else {
                                     onBack?.invoke()
@@ -251,7 +309,18 @@ fun DisableAppsScreen(
                         ) {
                             Text("Done")
                         }
+                    } else if (isSearching) {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear search")
+                            }
+                        }
                     } else {
+                        if (selectedApps.isNotEmpty()) {
+                            IconButton(onClick = { isSearching = true }) {
+                                Icon(Icons.Default.Search, contentDescription = "Search apps")
+                            }
+                        }
                         IconButton(onClick = { isSelectingApps = true }) {
                             Icon(Icons.Default.Add, contentDescription = "Select apps")
                         }
@@ -295,13 +364,9 @@ fun DisableAppsScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 )
 
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text("Search apps") },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.large,
+                AppSearchField(
+                    query = query,
+                    onQueryChange = { query = it },
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -533,6 +598,19 @@ fun DisableAppsScreen(
                             }
                         }
                     }
+                } else if (filteredSelectedApps.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No matching apps",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 } else {
                     LazyVerticalGrid(
                         state = gridState,
@@ -545,7 +623,7 @@ fun DisableAppsScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(
-                            items = selectedApps,
+                            items = filteredSelectedApps,
                             key = { it.packageName },
                             contentType = { "grid_app" }
                         ) { app ->
@@ -761,4 +839,28 @@ private fun DisableAppGridTile(
                 MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+}
+
+@Composable
+private fun AppSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        placeholder = { Text("Search apps") },
+        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                IconButton(onClick = { onQueryChange("") }) {
+                    Icon(Icons.Default.Close, contentDescription = "Clear search")
+                }
+            }
+        },
+        singleLine = true,
+        shape = MaterialTheme.shapes.large,
+        modifier = modifier
+    )
 }

@@ -29,10 +29,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.AddToHomeScreen
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.PauseCircle
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -61,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,6 +78,7 @@ import ganesh.gfx.dalal.data.AppRepository
 import ganesh.gfx.dalal.domain.model.InstalledApp
 import ganesh.gfx.dalal.receiver.AppShortcutHelper
 import ganesh.gfx.dalal.ui.components.LazyAppIcon
+import ganesh.gfx.dalal.ui.components.PermissionStatus
 import ganesh.gfx.dalal.ui.components.RestoreWidgetsDialog
 import ganesh.gfx.dalal.ui.viewmodel.DispatcherViewModel
 import ganesh.gfx.dalal.widget.AppShortcutWidgetProvider
@@ -85,18 +89,24 @@ import kotlinx.coroutines.launch
 @Composable
 fun DisableAppsScreen(
     viewModel: DispatcherViewModel,
-    onBack: () -> Unit
+    onBack: (() -> Unit)? = null,
+    onNavigateToSettings: (() -> Unit)? = null,
+    initialSelecting: Boolean = false
 ) {
-    var isSelectingApps by remember { mutableStateOf(false) }
+    var isSelectingApps by rememberSaveable { mutableStateOf(initialSelecting) }
 
-    BackHandler {
-        if (isSelectingApps) {
+    BackHandler(enabled = isSelectingApps || onBack != null) {
+        if (isSelectingApps && !initialSelecting) {
             isSelectingApps = false
         } else {
-            onBack()
+            onBack?.invoke()
         }
     }
 
+    val shizukuState by viewModel.shizukuUiState.collectAsState()
+    val homeHintDismissed by viewModel.preferencesRepository.homeHintDismissed.collectAsState(
+        initial = true
+    )
     val selectedPackages by viewModel.preferencesRepository.appsToDisable.collectAsState(
         initial = emptySet()
     )
@@ -205,25 +215,41 @@ fun DisableAppsScreen(
 
     Scaffold(
         topBar = {
+            val homeTitle = if (onNavigateToSettings != null) "Dalal" else "Disable Apps"
             TopAppBar(
-                title = { Text(if (isSelectingApps) "Select Apps" else "Disable Apps") },
+                title = { Text(if (isSelectingApps) "Select Apps" else homeTitle) },
                 navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            if (isSelectingApps) isSelectingApps = false else onBack()
+                    if (isSelectingApps || onBack != null) {
+                        IconButton(
+                            onClick = {
+                                if (isSelectingApps && !initialSelecting) {
+                                    isSelectingApps = false
+                                } else {
+                                    onBack?.invoke()
+                                }
+                            }
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                         }
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
                 actions = {
                     if (isSelectingApps) {
-                        TextButton(onClick = { isSelectingApps = false }) {
+                        TextButton(
+                            onClick = {
+                                if (initialSelecting) onBack?.invoke() else isSelectingApps = false
+                            }
+                        ) {
                             Text("Done")
                         }
                     } else {
                         IconButton(onClick = { isSelectingApps = true }) {
                             Icon(Icons.Default.Add, contentDescription = "Select apps")
+                        }
+                        if (onNavigateToSettings != null) {
+                            IconButton(onClick = onNavigateToSettings) {
+                                Icon(Icons.Outlined.Settings, contentDescription = "Settings")
+                            }
                         }
                     }
                 }
@@ -317,12 +343,45 @@ fun DisableAppsScreen(
                     }
                 }
             } else {
-                Text(
-                    text = "Tap an app to enable and open it. Long-press to add a home screen shortcut.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                )
+                if (onNavigateToSettings != null) {
+                    PermissionStatus(
+                        state = shizukuState,
+                        onRequestPermission = { viewModel.requestShizukuPermission() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
+
+                if (!homeHintDismissed) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Tap an app to enable and open it. Long-press to add a home screen shortcut.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                scope.launch {
+                                    viewModel.preferencesRepository.dismissHomeHint()
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Dismiss",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
 
                 when (val state = disableState) {
                     is DispatcherViewModel.DisableAppsState.Enabling -> {

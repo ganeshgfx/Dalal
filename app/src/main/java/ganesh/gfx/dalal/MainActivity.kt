@@ -6,15 +6,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.lifecycle.lifecycleScope
 import ganesh.gfx.dalal.data.PreferencesRepository
 import ganesh.gfx.dalal.service.ScreenLockMonitorService
@@ -26,12 +23,11 @@ import ganesh.gfx.dalal.ui.screens.AutoOpenLinksScreen
 import ganesh.gfx.dalal.ui.screens.DisableAppsScreen
 import ganesh.gfx.dalal.ui.screens.ExcludedAppsScreen
 import ganesh.gfx.dalal.ui.screens.SettingsScreen
-import ganesh.gfx.dalal.ui.screens.SetupScreen
 import ganesh.gfx.dalal.ui.theme.DalalTheme
 import ganesh.gfx.dalal.ui.viewmodel.DispatcherViewModel
 
 private enum class MainRoute {
-    SETUP,
+    HOME,
     SETTINGS,
     AUTO_OPEN_LINKS,
     AUTO_OPEN_FILES,
@@ -72,21 +68,14 @@ class MainActivity : ComponentActivity() {
                 PreferencesRepository.ThemeMode.DARK -> true
             }
             DalalTheme(darkTheme = darkTheme) {
-                var currentRoute by rememberSaveable { mutableStateOf(MainRoute.SETUP) }
-                var disableAppsReturnRoute by rememberSaveable { mutableStateOf(MainRoute.SETTINGS) }
+                var currentRoute by rememberSaveable { mutableStateOf(MainRoute.HOME) }
 
                 when (currentRoute) {
-                    MainRoute.SETUP -> {
-                        Scaffold(modifier = Modifier.fillMaxSize()) { _ ->
-                            SetupScreen(
-                                viewModel = viewModel,
-                                onNavigateToSettings = { currentRoute = MainRoute.SETTINGS },
-                                onNavigateToDisableApps = {
-                                    disableAppsReturnRoute = MainRoute.SETUP
-                                    currentRoute = MainRoute.DISABLE_APPS
-                                }
-                            )
-                        }
+                    MainRoute.HOME -> {
+                        DisableAppsScreen(
+                            viewModel = viewModel,
+                            onNavigateToSettings = { currentRoute = MainRoute.SETTINGS }
+                        )
                     }
                     MainRoute.SETTINGS -> {
                         SettingsScreen(
@@ -95,11 +84,8 @@ class MainActivity : ComponentActivity() {
                             onNavigateToAutoOpenFiles = { currentRoute = MainRoute.AUTO_OPEN_FILES },
                             onNavigateToAdditionalApps = { currentRoute = MainRoute.ADDITIONAL_APPS },
                             onNavigateToExcludedApps = { currentRoute = MainRoute.EXCLUDED_APPS },
-                            onNavigateToDisableApps = {
-                                disableAppsReturnRoute = MainRoute.SETTINGS
-                                currentRoute = MainRoute.DISABLE_APPS
-                            },
-                            onBack = { currentRoute = MainRoute.SETUP }
+                            onNavigateToDisableApps = { currentRoute = MainRoute.DISABLE_APPS },
+                            onBack = { currentRoute = MainRoute.HOME }
                         )
                     }
                     MainRoute.AUTO_OPEN_LINKS -> {
@@ -129,7 +115,8 @@ class MainActivity : ComponentActivity() {
                     MainRoute.DISABLE_APPS -> {
                         DisableAppsScreen(
                             viewModel = viewModel,
-                            onBack = { currentRoute = disableAppsReturnRoute }
+                            initialSelecting = true,
+                            onBack = { currentRoute = MainRoute.SETTINGS }
                         )
                     }
                 }

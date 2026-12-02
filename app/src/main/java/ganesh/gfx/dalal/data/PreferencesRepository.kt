@@ -64,6 +64,7 @@ class PreferencesRepository(private val context: Context) {
         private val AUTO_DISABLE_DELAY_MINUTES_KEY = intPreferencesKey("auto_disable_delay_minutes")
         private val WIDGET_APPS_KEY = stringSetPreferencesKey("widget_apps")
         private val AUTO_RESTORE_DONE_KEY = booleanPreferencesKey("auto_restore_done")
+        private val HOME_HINT_DISMISSED_KEY = booleanPreferencesKey("home_hint_dismissed")
         private val autoRestoreMutex = Mutex()
         const val DEFAULT_AUTO_DISABLE_DELAY_MINUTES = 1
         private const val MAX_RECENT_LINKS = 30
@@ -165,6 +166,10 @@ class PreferencesRepository(private val context: Context) {
         prefs[WIDGET_APPS_KEY] ?: emptySet()
     }
 
+    val homeHintDismissed: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[HOME_HINT_DISMISSED_KEY] ?: false
+    }
+
     suspend fun setShizukuForkIntegration(enabled: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[SHIZUKU_FORK_INTEGRATION_KEY] = enabled
@@ -226,6 +231,12 @@ class PreferencesRepository(private val context: Context) {
             prefs[AUTO_DISABLE_DELAY_MINUTES_KEY] = minutes.coerceIn(1, 1440)
         }
         syncBackupToDocuments()
+    }
+
+    suspend fun dismissHomeHint() {
+        context.dataStore.edit { prefs ->
+            prefs[HOME_HINT_DISMISSED_KEY] = true
+        }
     }
 
     suspend fun addWidgetApp(packageName: String) {

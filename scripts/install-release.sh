@@ -2,11 +2,12 @@
 # install-release.sh — build and install Dalal (release) on a connected Android device
 #
 # Usage:
-#   ./scripts/install-release.sh [-s SERIAL] [-l|--logs]
+#   ./scripts/install-release.sh [-s SERIAL] [-l|--logs] [-c|--clean]
 #
 # Examples:
 #   ./scripts/install-release.sh
 #   ./scripts/install-release.sh -s emulator-5554
+#   ./scripts/install-release.sh --clean
 #   ./scripts/install-release.sh --logs
 
 set -euo pipefail
@@ -17,6 +18,7 @@ cd "$REPO_ROOT"
 # ── Args ──────────────────────────────────────────────────────────────────────
 DEVICE="${ANDROID_SERIAL:-}"
 SHOW_LOGS=false
+CLEAN_INSTALL=false
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -29,8 +31,12 @@ while [[ $# -gt 0 ]]; do
             SHOW_LOGS=true
             shift
             ;;
+        -c|--clean)
+            CLEAN_INSTALL=true
+            shift
+            ;;
         -h|--help)
-            sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+            sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
             exit 0
             ;;
         *)
@@ -99,8 +105,24 @@ if [[ -z "${APK_FILE:-}" || ! -f "$APK_FILE" ]]; then
     exit 1
 fi
 
+if [[ "$CLEAN_INSTALL" == true ]]; then
+    echo "▶ Uninstalling existing ${APP_ID} …"
+    "$ADB" -s "$DEVICE" uninstall "$APP_ID" || true
+fi
+
 echo "▶ Installing on $DEVICE …"
-"$ADB" -s "$DEVICE" install -r "$APK_FILE"
+if ! INSTALL_OUT=$("$ADB" -s "$DEVICE" install -r "$APK_FILE" 2>&1); then
+    echo "$INSTALL_OUT"
+    if [[ "$INSTALL_OUT" == *"INSTALL_FAILED_UPDATE_INCOMPATIBLE"* ]]; then
+        echo "▶ Signature mismatch — uninstalling existing ${APP_ID} and reinstalling …"
+        "$ADB" -s "$DEVICE" uninstall "$APP_ID"
+        "$ADB" -s "$DEVICE" install -r "$APK_FILE"
+    else
+        exit 1
+    fi
+else
+    echo "$INSTALL_OUT"
+fi
 
 echo "✅ Installed release build on $DEVICE."
 

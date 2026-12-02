@@ -1,25 +1,28 @@
 # Dalal
 
-**Dalal** is an Android link dispatcher that intercepts `http`/`https` URLs and lets you choose which app opens them — including apps that are currently **disabled**. It uses [Shizuku](https://shizuku.rikkuness.net/) to temporarily enable a disabled app, launch the link into it, and move on.
+**Dalal** is an Android link/file dispatcher and app freezer that lets you keep rarely used or battery-heavy apps **disabled** until you actually need them. It intercepts `http`/`https` links, shared text, and files ("Open With"), and provides home-screen shortcuts/widgets — enabling the target app on the fly via [Shizuku](https://shizuku.rikkuness.net/) and optionally re-disabling it after your screen locks.
 
 ---
 
 ## Why?
 
-Android only shows enabled apps in the share/open-with sheet. If you keep browsers or link-handler apps disabled to save resources, you're stuck. Dalal surfaces them anyway, enables the target on the fly via Shizuku, dispatches the link, and you're done.
+Android hides disabled apps from the launcher, share sheet, and "Open With" dialog. If you disable browsers, readers, or heavy apps to save battery and background resources, you normally have to manually re-enable them every time. Dalal surfaces them anyway, enables the chosen app on demand via Shizuku, launches your link/file/app, and can automatically disable selected apps again after the screen turns off.
 
 ---
 
 ## Features
 
-- **Intercepts links** – registers as an `ACTION_VIEW` handler for `http`/`https` and an `ACTION_SEND` handler for shared text
-- **Shows disabled apps** – queries `PackageManager` with `MATCH_DISABLED_COMPONENTS` to find handlers that are normally hidden
-- **Enables on demand** – uses a Shizuku UserService (`pm enable`) to enable the target package, dispatches the link, then leaves the state as-is
-- **Auto-open rules** – configure per-domain/URL-pattern rules to skip the picker and always open in a specific app
-- **Additional & excluded apps** – manually pin extra apps to always appear, or hide apps you never want to see
-- **Show all supported apps** – toggle to list every installed app that could handle the link, not just disabled ones
-- **Material 3 UI** – Compose bottom-sheet picker with haptic feedback, smooth animations, and adaptive theming (light / dark / system)
-- **No root required** – Shizuku works with ADB or in rooted mode; no persistent root shell needed
+- **App manager home screen** – browse installed and disabled apps with **fuzzy search**, package filtering, pinned apps, lazy-loaded cached icons, and one-tap enable/disable/launch
+- **Intercepts links & shares** – registers as an `ACTION_VIEW` handler for `http`/`https` and an `ACTION_SEND` handler for shared text
+- **Open With for files** – handles `ACTION_VIEW` (`content`/`file`), `ACTION_SEND`, and `ACTION_SEND_MULTIPLE` (`*/*`) so disabled apps can open or receive files
+- **Auto-open rules** – configure per-domain/URL-pattern rules for links and MIME/extension rules for files to skip the picker and launch directly
+- **Home screen shortcuts & widgets** – pin any app as a launcher shortcut or widget (`AppShortcutWidgetProvider`) that enables the app via Shizuku if disabled and launches it
+- **Auto-disable on screen lock** – optional foreground monitor (`ScreenLockMonitorService`) that automatically disables selected apps after a configurable delay when the screen locks
+- **Additional & excluded apps** – pin extra apps to always appear in the picker, hide apps you never want to see, or toggle **Show all supported apps**
+- **Shizuku fork integration** – supports `thedjchi/Shizuku` start/stop broadcast intents with optional auto-start before use and auto-stop after use
+- **Backup & restore** – export and import Dalal settings and rules
+- **Material 3 UI** – Compose UI and bottom-sheet pickers with adaptive theming (light / dark / system)
+- **No root required** – Shizuku works with wireless ADB or root mode; no persistent root shell needed
 
 ---
 
@@ -28,49 +31,39 @@ Android only shows enabled apps in the share/open-with sheet. If you keep browse
 | Requirement | Detail |
 |---|---|
 | Android | 15+ (minSdk 35) |
-| Shizuku | 11+ installed and running (ADB or root mode) |
+| Shizuku | 11+ installed and running (ADB or root mode; `thedjchi/Shizuku` supported for auto-start/stop) |
 | Shizuku permission | Granted on first launch |
 
 ---
 
 ## Setup
 
-1. Install [Shizuku](https://play.google.com/store/apps/details?id=moe.shizuku.privileged.api) and start it (via wireless ADB or root)
+1. Install [Shizuku](https://play.google.com/store/apps/details?id=moe.shizuku.privileged.api) (or a supported fork like `thedjchi/Shizuku`) and start it via wireless ADB or root
 2. Install Dalal (sideload APK from [Releases](../../releases))
-3. Open Dalal — grant Shizuku permission when prompted
-4. Set Dalal as your default browser / link handler (Settings → Apps → Default apps → Browser)
-5. Open any link — the Dalal bottom sheet appears; tap a (possibly disabled) app to open it
+3. Open Dalal — tap the Shizuku status banner or open **Settings** to grant Shizuku permission
+4. *(Optional)* Set Dalal as your default browser / link handler (**Settings → Apps → Default apps → Browser**)
+5. Manage, pin, or disable apps from the home screen, or open any link/file to pick a (possibly disabled) app from the Dalal bottom sheet
 
 ---
 
 ## How It Works
 
 ```
-Link/URL arrives via ACTION_VIEW or ACTION_SEND
+Link / File / Shortcut arrives
+  ├── http(s) / text ──► LinkReceiverActivity / ShareReceiverActivity ──► DispatcherViewModel
+  ├── file / share   ──► OpenWithReceiverActivity                       ──► OpenWithViewModel
+  └── widget / pin   ──► ShortcutLaunchActivity
         │
         ▼
-LinkReceiverActivity / ShareReceiverActivity
+  Find handlers (MATCH_DISABLED_COMPONENTS) & check AutoOpenRule / AutoOpenFileRule
         │
-        ▼
-DispatcherViewModel
-  ├── AppRepository.findHandlers()         ← MATCH_DISABLED_COMPONENTS
-  ├── AutoOpenRule.findBestMatch()         ← skip picker if rule matches
-  └── user taps app
-        │
-        ├── app.isEnabled → dispatchLink() directly
-        └── app.isDisabled
-              │
-              ▼
-        ShizukuManager.enablePackageAsync()
-              │
-              ▼
-        IPackageManagerService (UserService via Shizuku)
-              │
-              ▼
-        AppRepository.resolveActivityAfterEnable()
-              │
-              ▼
-        LinkRepository.dispatchLink()
+        ├── app.isEnabled  ──► launch / dispatch directly
+        └── app.isDisabled ──► ShizukuManager (auto-start fork if configured)
+                                 └── IPackageManagerService (UserService: enable package)
+                                       └── resolve activity & dispatch / launch
+
+Screen turns off (optional)
+  └── ScreenLockMonitorService ──► wait configured delay ──► disable selected apps via Shizuku
 ```
 
 ---
@@ -79,14 +72,18 @@ DispatcherViewModel
 
 | Permission | Reason |
 |---|---|
-| `QUERY_ALL_PACKAGES` | Required to list disabled packages on Android 11+ |
-| Shizuku UserService | Needed to call `pm enable` on a disabled package |
+| `QUERY_ALL_PACKAGES` | List installed and disabled packages on Android 11+ |
+| `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_SPECIAL_USE` | Run `ScreenLockMonitorService` to auto-disable apps after screen lock |
+| `POST_NOTIFICATIONS` | Display the persistent notification required for the screen-lock monitor service |
+| `RECEIVE_BOOT_COMPLETED` | Restart `ScreenLockMonitorService` after device reboot or app update |
+| `WAKE_LOCK` | Complete scheduled auto-disable operations when the screen is off |
+| Shizuku UserService | Enable/disable packages without root |
 
-No internet, no analytics, no telemetry.
+No internet permission, no analytics, no telemetry.
 
 ---
 
-## Building
+## Building & Development
 
 ```bash
 git clone https://github.com/ganeshgfx/Dalal.git
@@ -95,7 +92,17 @@ cd Dalal
 # APK: app/build/outputs/apk/release/
 ```
 
-Requires Android Studio Ladybug or later, SDK 37.
+Requires Android Studio Ladybug or later, SDK 37 (`compileSdk` 37, `minSdk` 35).
+
+Helper scripts in [`scripts/`](scripts/):
+
+```bash
+# Build debug APK and install on a connected device (supports -s SERIAL, -l/--logs, -c/--clean)
+./scripts/dev.sh
+
+# Build release APK and install on a connected device (supports -s SERIAL, -l/--logs, -c/--clean)
+./scripts/install-release.sh
+```
 
 ---
 
@@ -109,7 +116,7 @@ Releases are published to GitHub via [`scripts/release.sh`](scripts/release.sh).
 
 **Run:**
 ```bash
-./scripts/release.sh "Initial release"
+./scripts/release.sh "Release title"
 ```
 (Reads `versionName` from `app/build.gradle.kts` for the git tag.)
 

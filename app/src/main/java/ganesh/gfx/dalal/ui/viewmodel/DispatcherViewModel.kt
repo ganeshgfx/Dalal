@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import ganesh.gfx.dalal.data.AppRepository
@@ -14,6 +15,7 @@ import ganesh.gfx.dalal.domain.model.IncomingLink
 import ganesh.gfx.dalal.domain.model.InstalledApp
 import ganesh.gfx.dalal.shizuku.ShizukuManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -223,14 +225,25 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
         if (app.isEnabled) {
             if (isAutoOpen) {
                 _uiState.value = UiState.AutoOpening(app)
-            }
-            val dispatchResult = linkRepository.dispatchLink(link, app)
-            when (dispatchResult) {
-                is LinkRepository.DispatchResult.Success -> {
-                    _uiState.value = UiState.LaunchSuccess(app)
+                viewModelScope.launch {
+                    delay(320L)
+                    when (val dispatchResult = linkRepository.dispatchLink(link, app)) {
+                        is LinkRepository.DispatchResult.Success -> {
+                            _uiState.value = UiState.LaunchSuccess(app)
+                        }
+                        is LinkRepository.DispatchResult.Failure -> {
+                            _uiState.value = UiState.Error(dispatchResult.message)
+                        }
+                    }
                 }
-                is LinkRepository.DispatchResult.Failure -> {
-                    _uiState.value = UiState.Error(dispatchResult.message)
+            } else {
+                when (val dispatchResult = linkRepository.dispatchLink(link, app)) {
+                    is LinkRepository.DispatchResult.Success -> {
+                        _uiState.value = UiState.LaunchSuccess(app)
+                    }
+                    is LinkRepository.DispatchResult.Failure -> {
+                        _uiState.value = UiState.Error(dispatchResult.message)
+                    }
                 }
             }
             return
@@ -254,6 +267,7 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         _uiState.value = if (isAutoOpen) UiState.AutoOpening(app) else UiState.Enabling(app)
+        val splashStartMs = SystemClock.elapsedRealtime()
 
         viewModelScope.launch {
             if (_shizukuUiState.value is ShizukuUiState.NotRunning) {
@@ -303,6 +317,11 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
             // Re-resolve activity
             val resolvedComponent = withContext(Dispatchers.IO) {
                 appRepository.resolveActivityAfterEnable(link.uri, app.packageName)
+            }
+
+            if (isAutoOpen) {
+                val remaining = 320L - (SystemClock.elapsedRealtime() - splashStartMs)
+                if (remaining > 0) delay(remaining)
             }
 
             // Dispatch the link

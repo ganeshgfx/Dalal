@@ -1,6 +1,7 @@
 package ganesh.gfx.dalal.ui.viewmodel
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import ganesh.gfx.dalal.data.AppRepository
@@ -12,6 +13,7 @@ import ganesh.gfx.dalal.domain.model.InstalledApp
 import ganesh.gfx.dalal.domain.model.OpenWithMode
 import ganesh.gfx.dalal.shizuku.ShizukuManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -183,10 +185,18 @@ class OpenWithViewModel(application: Application) : AndroidViewModel(application
         if (app.isEnabled) {
             if (isAutoOpen) {
                 _uiState.value = UiState.AutoOpening(app)
-            }
-            when (val result = linkRepository.dispatchFile(file, currentMode, app)) {
-                is LinkRepository.DispatchResult.Success -> _uiState.value = UiState.LaunchSuccess(app)
-                is LinkRepository.DispatchResult.Failure -> _uiState.value = UiState.Error(result.message)
+                viewModelScope.launch {
+                    delay(320L)
+                    when (val result = linkRepository.dispatchFile(file, currentMode, app)) {
+                        is LinkRepository.DispatchResult.Success -> _uiState.value = UiState.LaunchSuccess(app)
+                        is LinkRepository.DispatchResult.Failure -> _uiState.value = UiState.Error(result.message)
+                    }
+                }
+            } else {
+                when (val result = linkRepository.dispatchFile(file, currentMode, app)) {
+                    is LinkRepository.DispatchResult.Success -> _uiState.value = UiState.LaunchSuccess(app)
+                    is LinkRepository.DispatchResult.Failure -> _uiState.value = UiState.Error(result.message)
+                }
             }
             return
         }
@@ -208,6 +218,7 @@ class OpenWithViewModel(application: Application) : AndroidViewModel(application
         }
 
         _uiState.value = if (isAutoOpen) UiState.AutoOpening(app) else UiState.Enabling(app)
+        val splashStartMs = SystemClock.elapsedRealtime()
 
         viewModelScope.launch {
             if (_shizukuUiState.value is DispatcherViewModel.ShizukuUiState.NotRunning) {
@@ -255,6 +266,11 @@ class OpenWithViewModel(application: Application) : AndroidViewModel(application
 
             val resolvedComponent = withContext(Dispatchers.IO) {
                 appRepository.resolveFileActivityAfterEnable(file, currentMode, app.packageName)
+            }
+
+            if (isAutoOpen) {
+                val remaining = 320L - (SystemClock.elapsedRealtime() - splashStartMs)
+                if (remaining > 0) delay(remaining)
             }
 
             when (val dispatchResult = linkRepository.dispatchFile(file, currentMode, app, resolvedComponent)) {

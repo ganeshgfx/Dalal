@@ -79,6 +79,7 @@ import ganesh.gfx.dalal.ui.components.RestoreWidgetsDialog
 import ganesh.gfx.dalal.ui.viewmodel.DispatcherViewModel
 import ganesh.gfx.dalal.widget.AppShortcutWidgetProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -184,6 +185,11 @@ fun SettingsScreen(
         if (uri != null) {
             scope.launch {
                 val ok = viewModel.preferencesRepository.importFromUri(uri)
+                if (ok) {
+                    val autoDisableEnabled =
+                        viewModel.preferencesRepository.autoDisableOnLock.first()
+                    ScreenLockMonitorService.sync(context, autoDisableEnabled)
+                }
                 Toast.makeText(
                     context,
                     if (ok) "Settings restored" else "Invalid backup file",

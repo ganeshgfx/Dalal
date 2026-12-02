@@ -8,6 +8,7 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +57,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
+            val autoDisableOnLock by viewModel.preferencesRepository.autoDisableOnLock.collectAsState(
+                initial = false
+            )
+            LaunchedEffect(autoDisableOnLock) {
+                ScreenLockMonitorService.sync(this@MainActivity, autoDisableOnLock)
+            }
             val themeMode by viewModel.preferencesRepository.themeMode.collectAsState(
                 initial = PreferencesRepository.ThemeMode.SYSTEM
             )

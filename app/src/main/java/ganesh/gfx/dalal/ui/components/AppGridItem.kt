@@ -2,14 +2,21 @@ package ganesh.gfx.dalal.ui.components
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +32,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ganesh.gfx.dalal.data.AppRepository
+import ganesh.gfx.dalal.domain.model.InstalledApp
 
 @Composable
 fun AppGridItem(
@@ -32,7 +41,9 @@ fun AppGridItem(
     icon: Bitmap?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    packageName: String? = null,
+    appRepository: AppRepository? = null
 ) {
     val imageBitmap = remember(icon) { icon?.asImageBitmap() }
     Surface(
@@ -53,6 +64,12 @@ fun AppGridItem(
                 Image(
                     bitmap = imageBitmap,
                     contentDescription = null,
+                    modifier = Modifier.size(44.dp)
+                )
+            } else if (packageName != null && appRepository != null) {
+                LazyAppIcon(
+                    packageName = packageName,
+                    appRepository = appRepository,
                     modifier = Modifier.size(44.dp)
                 )
             }
@@ -91,7 +108,7 @@ fun ShowAllAppsGridItem(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Apps,
-                    contentDescription = "Show all supported apps",
+                    contentDescription = "Show all apps",
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(28.dp)
                 )
@@ -108,3 +125,88 @@ fun ShowAllAppsGridItem(
         }
     }
 }
+
+@Composable
+fun ExpandableSectionHeader(
+    title: String,
+    count: Int,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .padding(vertical = 8.dp, horizontal = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "$title ($count)",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Icon(
+            imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+            contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+fun LazyGridScope.categorizedAppSections(
+    supportedApps: List<InstalledApp>,
+    userApps: List<InstalledApp>,
+    systemApps: List<InstalledApp>,
+    supportedExpanded: Boolean,
+    userAppsExpanded: Boolean,
+    systemAppsExpanded: Boolean,
+    onToggleSupported: () -> Unit,
+    onToggleUserApps: () -> Unit,
+    onToggleSystemApps: () -> Unit,
+    enabled: Boolean,
+    appRepository: AppRepository,
+    onAppClick: (InstalledApp) -> Unit
+) {
+    val sections = listOf(
+        SectionData("Supported apps", "__header_supported__", supportedApps, supportedExpanded, onToggleSupported),
+        SectionData("User installed apps", "__header_user__", userApps, userAppsExpanded, onToggleUserApps),
+        SectionData("System apps", "__header_system__", systemApps, systemAppsExpanded, onToggleSystemApps)
+    ).filter { it.apps.isNotEmpty() }
+
+    sections.forEach { section ->
+        item(key = section.key, span = { GridItemSpan(4) }) {
+            ExpandableSectionHeader(
+                title = section.title,
+                count = section.apps.size,
+                expanded = section.expanded,
+                onToggle = section.onToggle
+            )
+        }
+        if (section.expanded) {
+            items(
+                items = section.apps,
+                key = { it.packageName }
+            ) { app ->
+                AppGridItem(
+                    appName = app.appName,
+                    icon = app.icon,
+                    onClick = { onAppClick(app) },
+                    enabled = enabled,
+                    packageName = app.packageName,
+                    appRepository = appRepository
+                )
+            }
+        }
+    }
+}
+
+private data class SectionData(
+    val title: String,
+    val key: String,
+    val apps: List<InstalledApp>,
+    val expanded: Boolean,
+    val onToggle: () -> Unit
+)

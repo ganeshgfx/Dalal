@@ -25,6 +25,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -60,6 +62,8 @@ class PreferencesRepository(private val context: Context) {
         private val AUTO_DISABLE_ON_LOCK_KEY = booleanPreferencesKey("auto_disable_on_lock")
         private val AUTO_DISABLE_DELAY_MINUTES_KEY = intPreferencesKey("auto_disable_delay_minutes")
         private val WIDGET_APPS_KEY = stringSetPreferencesKey("widget_apps")
+        private val AUTO_RESTORE_DONE_KEY = booleanPreferencesKey("auto_restore_done")
+        private val autoRestoreMutex = Mutex()
         const val DEFAULT_AUTO_DISABLE_DELAY_MINUTES = 1
         private const val MAX_RECENT_LINKS = 30
         private const val MAX_RECENT_FILES = 30
@@ -681,6 +685,7 @@ class PreferencesRepository(private val context: Context) {
             if (root.has("widgetApps")) {
                 prefs[WIDGET_APPS_KEY] = parseJsonStringSet(root.optJSONArray("widgetApps"))
             }
+            prefs[AUTO_RESTORE_DONE_KEY] = true
         }
 
         val uiModeManager = context.getSystemService(UiModeManager::class.java)
@@ -715,20 +720,26 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun autoRestoreIfEmpty(): Boolean = withContext(Dispatchers.IO) {
-        val prefs = context.dataStore.data.first()
-        if (prefs.asMap().isNotEmpty()) return@withContext false
+        autoRestoreMutex.withLock {
+            val prefs = context.dataStore.data.first()
+            if (prefs[AUTO_RESTORE_DONE_KEY] == true) return@withLock false
 
-        val jsonFromMediaStore = readBackupFromMediaStore()
-        if (jsonFromMediaStore != null && importFromJson(jsonFromMediaStore)) {
-            return@withContext true
+            val jsonFromMediaStore = readBackupFromMediaStore()
+            if (jsonFromMediaStore != null && importFromJson(jsonFromMediaStore)) {
+                return@withLock true
+            }
+
+            val shizukuReady = shizukuManager?.isServiceReady() == true
+            if (shizukuReady) {
+                val jsonFromShizuku = shizukuManager?.readFileAsync(backupDiskPath)
+                if (jsonFromShizuku != null && importFromJson(jsonFromShizuku)) {
+                    return@withLock true
+                }
+                context.dataStore.edit { it[AUTO_RESTORE_DONE_KEY] = true }
+            }
+
+            false
         }
-
-        val jsonFromShizuku = shizukuManager?.readFileAsync(backupDiskPath)
-        if (jsonFromShizuku != null && importFromJson(jsonFromShizuku)) {
-            return@withContext true
-        }
-
-        false
     }
 
     private fun readBackupFromMediaStore(): String? {
@@ -759,6 +770,14 @@ class PreferencesRepository(private val context: Context) {
 
     private suspend fun syncBackupToDocuments() = withContext(Dispatchers.IO) {
         runCatching {
+            val prefs = context.dataStore.data.first()
+            val shizukuState = shizukuManager?.state?.value
+            if (prefs[AUTO_RESTORE_DONE_KEY] != true &&
+                shizukuState != null &&
+                shizukuState != ShizukuManager.ShizukuState.NotInstalled
+            ) {
+                return@runCatching
+            }
             val json = exportToJson()
             if (shizukuManager?.writeFileAsync(backupDiskPath, json) == true) {
                 return@runCatching

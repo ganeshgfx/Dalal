@@ -35,6 +35,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +50,7 @@ import ganesh.gfx.dalal.ui.components.AppGridItem
 import ganesh.gfx.dalal.ui.components.AutoOpeningOverlay
 import ganesh.gfx.dalal.ui.components.LoadingIndicator
 import ganesh.gfx.dalal.ui.components.ShowAllAppsGridItem
+import ganesh.gfx.dalal.ui.components.categorizedAppSections
 import ganesh.gfx.dalal.ui.viewmodel.DispatcherViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -61,6 +65,10 @@ fun DispatcherScreen(
     val uiState by viewModel.uiState.collectAsState()
     val filteredApps by viewModel.filteredApps.collectAsState()
     val showAllApps by viewModel.showAllApps.collectAsState()
+    val searchQuery by viewModel.query.collectAsState()
+    var supportedExpanded by remember { mutableStateOf(true) }
+    var userAppsExpanded by remember { mutableStateOf(true) }
+    var systemAppsExpanded by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     val gridState = rememberLazyGridState()
     val view = LocalView.current
@@ -142,21 +150,42 @@ fun DispatcherScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(
-                                items = filteredApps,
-                                key = { it.packageName }
-                            ) { app ->
-                                AppGridItem(
-                                    appName = app.appName,
-                                    icon = app.icon,
-                                    onClick = {
+                            if (showAllApps) {
+                                val isSearching = searchQuery.isNotBlank()
+                                categorizedAppSections(
+                                    supportedApps = filteredApps.filter { it.isSupported },
+                                    userApps = filteredApps.filter { !it.isSupported && !it.isSystemApp },
+                                    systemApps = filteredApps.filter { !it.isSupported && it.isSystemApp },
+                                    supportedExpanded = supportedExpanded || isSearching,
+                                    userAppsExpanded = userAppsExpanded || isSearching,
+                                    systemAppsExpanded = systemAppsExpanded || isSearching,
+                                    onToggleSupported = { supportedExpanded = !supportedExpanded },
+                                    onToggleUserApps = { userAppsExpanded = !userAppsExpanded },
+                                    onToggleSystemApps = { systemAppsExpanded = !systemAppsExpanded },
+                                    enabled = true,
+                                    appRepository = viewModel.appRepository,
+                                    onAppClick = { app ->
                                         view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                                         viewModel.selectApp(app)
-                                    },
-                                    enabled = state !is DispatcherViewModel.UiState.Enabling
+                                    }
                                 )
-                            }
-                            if (!showAllApps) {
+                            } else {
+                                items(
+                                    items = filteredApps,
+                                    key = { it.packageName }
+                                ) { app ->
+                                    AppGridItem(
+                                        appName = app.appName,
+                                        icon = app.icon,
+                                        onClick = {
+                                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                            viewModel.selectApp(app)
+                                        },
+                                        enabled = true,
+                                        packageName = app.packageName,
+                                        appRepository = viewModel.appRepository
+                                    )
+                                }
                                 item(key = "__show_all__") {
                                     ShowAllAppsGridItem(
                                         onClick = {
@@ -201,7 +230,7 @@ fun DispatcherScreen(
                                         viewModel.showAllSupportedApps()
                                     }
                                 ) {
-                                    Text("Show all supported apps")
+                                    Text("Show all apps")
                                 }
                             }
                         }

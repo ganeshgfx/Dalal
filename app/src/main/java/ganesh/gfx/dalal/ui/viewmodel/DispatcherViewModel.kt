@@ -94,8 +94,10 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
         preferencesRepository.attachShizuku(shizukuManager)
         shizukuManager.registerListeners()
         viewModelScope.launch {
-            preferencesRepository.autoRestoreIfEmpty()
-            syncDisabledAppsToSelection()
+            val restored = preferencesRepository.autoRestoreIfEmpty()
+            if (restored || shizukuManager.state.value == ShizukuManager.ShizukuState.Ready) {
+                syncDisabledAppsToSelection()
+            }
         }
         // Monitor Shizuku state
         viewModelScope.launch {
@@ -151,6 +153,7 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
     private fun discoverApps() {
         val link = currentLink ?: return
         val includeAll = _showAllApps.value
+        val queryMimeType = if (link.originalAction == Intent.ACTION_SEND) null else link.mimeType
         _uiState.value = if (!includeAll) UiState.CheckingRule else UiState.Loading
 
         viewModelScope.launch {
@@ -160,7 +163,7 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
                 if (matchedRule != null) {
                     val targetApp = appRepository.findHandlerForPackage(
                         uri = link.uri,
-                        mimeType = link.mimeType,
+                        mimeType = queryMimeType,
                         packageName = matchedRule.packageName
                     )
                     if (targetApp != null) {
@@ -176,7 +179,7 @@ class DispatcherViewModel(application: Application) : AndroidViewModel(applicati
             val apps = withContext(Dispatchers.IO) {
                 appRepository.findHandlers(
                     uri = link.uri,
-                    mimeType = link.mimeType,
+                    mimeType = queryMimeType,
                     additionalPackages = additionalPackages,
                     excludedPackages = excludedPackages,
                     includeAllEnabled = includeAll

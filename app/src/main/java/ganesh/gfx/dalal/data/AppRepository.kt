@@ -2,6 +2,7 @@ package ganesh.gfx.dalal.data
 
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
@@ -62,7 +63,8 @@ class AppRepository(
         val activityName: String,
         val appInfo: android.content.pm.ApplicationInfo,
         val isEnabled: Boolean,
-        val enabledState: Int
+        val enabledState: Int,
+        val isSupported: Boolean = true
     )
 
     /**
@@ -77,8 +79,7 @@ class AppRepository(
         includeAllEnabled: Boolean = false
     ): List<InstalledApp> {
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            data = uri
-            if (mimeType != null) type = mimeType
+            if (mimeType != null) setDataAndType(uri, mimeType) else data = uri
         }
         return queryCandidateApps(
             intent = intent,
@@ -87,7 +88,7 @@ class AppRepository(
             includeAllEnabled = includeAllEnabled
         ) { pkg ->
             Intent(Intent.ACTION_VIEW).apply {
-                data = uri
+                if (mimeType != null) setDataAndType(uri, mimeType) else data = uri
                 `package` = pkg
             }
         }
@@ -201,12 +202,49 @@ class AppRepository(
                     activityName = activityInfo?.name ?: "",
                     appInfo = appInfo,
                     isEnabled = appInfo.enabled,
-                    enabledState = enabledState
+                    enabledState = enabledState,
+                    isSupported = activityInfo != null
                 )
             )
         }
 
-        coroutineScope {
+        if (includeAllEnabled) {
+            val installedApps = try {
+                pm.getInstalledApplications(PackageManager.MATCH_DISABLED_COMPONENTS)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to list installed applications", e)
+                emptyList()
+            }
+            for (appInfo in installedApps) {
+                val packageName = appInfo.packageName
+                if (packageName == "ganesh.gfx.dalal" || packageName in excludedPackages || packageName in seenPackages) {
+                    continue
+                }
+                val enabledState = if (appInfo.enabled) {
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                } else {
+                    val state = pm.getApplicationEnabledSetting(packageName)
+                    val isDisabled = state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED ||
+                        state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER ||
+                        state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED
+                    if (!isDisabled) continue
+                    state
+                }
+                seenPackages.add(packageName)
+                candidates.add(
+                    CandidateApp(
+                        packageName = packageName,
+                        activityName = "",
+                        appInfo = appInfo,
+                        isEnabled = appInfo.enabled,
+                        enabledState = enabledState,
+                        isSupported = false
+                    )
+                )
+            }
+        }
+
+        val resolved = coroutineScope {
             candidates.map { candidate ->
                 async {
                     val appName = try {
@@ -214,17 +252,33 @@ class AppRepository(
                     } catch (_: Exception) {
                         candidate.packageName
                     }
-                    val icon = loadScaledIcon(candidate.appInfo)
+                    val icon = if (candidate.isSupported || !includeAllEnabled) {
+                        loadScaledIcon(candidate.appInfo)
+                    } else {
+                        null
+                    }
                     InstalledApp(
                         packageName = candidate.packageName,
                         appName = appName,
                         icon = icon,
                         activityName = candidate.activityName,
                         isEnabled = candidate.isEnabled,
-                        enabledState = candidate.enabledState
+                        enabledState = candidate.enabledState,
+                        isSupported = candidate.isSupported,
+                        isSystemApp = (candidate.appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
                     )
                 }
             }.awaitAll()
+        }
+
+        if (includeAllEnabled) {
+            resolved.sortedWith(
+                compareByDescending<InstalledApp> { it.isSupported }
+                    .thenBy { it.isSystemApp }
+                    .thenBy { it.appName.lowercase() }
+            )
+        } else {
+            resolved
         }
     }
 
@@ -294,11 +348,12 @@ class AppRepository(
      */
     suspend fun getEnabledApps(
         includeDisabled: Boolean = false,
-        includeLinkHandlers: Boolean = false
+        includeLinkHandlers: Boolean = false,
+        includeAll: Boolean = false
     ): List<InstalledApp> =
         withContext(Dispatchers.IO) {
             try {
-                val flags = if (includeDisabled) PackageManager.MATCH_DISABLED_COMPONENTS else 0
+                val flags = if (includeDisabled || includeAll) PackageManager.MATCH_DISABLED_COMPONENTS else 0
                 val linkHandlerPackages: Set<String> = if (includeLinkHandlers) {
                     val viewFlags = PackageManager.MATCH_DISABLED_COMPONENTS
                     val httpsHandlers = pm.queryIntentActivities(
@@ -321,10 +376,11 @@ class AppRepository(
                         if (appInfo.packageName == "ganesh.gfx.dalal") return@mapNotNull null
                         if (appInfo.enabled) {
                             val isLaunchable = pm.getLaunchIntentForPackage(appInfo.packageName) != null
-                            if (!isLaunchable && appInfo.packageName !in linkHandlerPackages) {
+                            val isSupported = isLaunchable || appInfo.packageName in linkHandlerPackages
+                            if (!includeAll && !isSupported) {
                                 return@mapNotNull null
                             }
-                            appInfo to PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                            Triple(appInfo, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, isSupported)
                         } else if (includeDisabled) {
                             val enabledState = pm.getApplicationEnabledSetting(appInfo.packageName)
                             val isDisabled =
@@ -332,14 +388,14 @@ class AppRepository(
                                     enabledState == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER ||
                                     enabledState == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED
                             if (!isDisabled) return@mapNotNull null
-                            appInfo to enabledState
+                            Triple(appInfo, enabledState, true)
                         } else {
                             null
                         }
                     }
 
                 coroutineScope {
-                    installedApps.map { (appInfo, enabledState) ->
+                    installedApps.map { (appInfo, enabledState, isSupported) ->
                         async {
                             val appName = try {
                                 appInfo.loadLabel(pm).toString()
@@ -352,11 +408,17 @@ class AppRepository(
                                 icon = null,
                                 activityName = "",
                                 isEnabled = appInfo.enabled,
-                                enabledState = enabledState
+                                enabledState = enabledState,
+                                isSupported = isSupported,
+                                isSystemApp = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
                             )
                         }
                     }.awaitAll()
-                }.sortedBy { it.appName.lowercase() }
+                }.sortedWith(
+                    compareByDescending<InstalledApp> { it.isSupported }
+                        .thenBy { it.isSystemApp }
+                        .thenBy { it.appName.lowercase() }
+                )
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to list apps", e)
                 emptyList()
@@ -372,8 +434,7 @@ class AppRepository(
         packageName: String
     ): InstalledApp? {
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            data = uri
-            if (mimeType != null) type = mimeType
+            if (mimeType != null) setDataAndType(uri, mimeType) else data = uri
             `package` = packageName
         }
         return findHandlerForIntent(intent, packageName)

@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ganesh.gfx.dalal.data.AppRepository
 import ganesh.gfx.dalal.domain.model.InstalledApp
+import ganesh.gfx.dalal.ui.components.ExpandableSectionHeader
 import ganesh.gfx.dalal.ui.components.LazyAppIcon
 import ganesh.gfx.dalal.ui.viewmodel.DispatcherViewModel
 import kotlinx.coroutines.launch
@@ -60,7 +61,12 @@ fun AdditionalAppsScreen(
         emptyText = "No matching enabled apps",
         selectedPackages = selectedPackages,
         appRepository = viewModel.appRepository,
-        loadApps = { viewModel.appRepository.getEnabledApps() },
+        loadApps = {
+            viewModel.appRepository.getEnabledApps(
+                includeLinkHandlers = true,
+                includeAll = true
+            )
+        },
         onToggleApp = { pkg ->
             scope.launch {
                 viewModel.preferencesRepository.toggleAdditionalApp(pkg)
@@ -112,6 +118,9 @@ private fun AppPickerScreen(
 
     var apps by remember { mutableStateOf<List<InstalledApp>?>(null) }
     var query by remember { mutableStateOf("") }
+    var supportedExpanded by remember { mutableStateOf(true) }
+    var userAppsExpanded by remember { mutableStateOf(true) }
+    var systemAppsExpanded by remember { mutableStateOf(false) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     LaunchedEffect(Unit) {
@@ -123,15 +132,14 @@ private fun AppPickerScreen(
     // The list is sorted by name only; checked state is read inline per-item (cheap set lookup).
     val filteredApps = remember(apps, query) {
         val list = apps ?: return@remember emptyList<InstalledApp>()
-        val matching = if (query.isBlank()) {
+        if (query.isBlank()) {
             list
         } else {
             list.filter {
                 it.appName.contains(query, ignoreCase = true) ||
-                    it.packageName.contains(query, ignoreCase = true)
+                        it.packageName.contains(query, ignoreCase = true)
             }
         }
-        matching.sortedBy { it.appName.lowercase() }
     }
 
     Scaffold(
@@ -195,48 +203,105 @@ private fun AppPickerScreen(
                     )
                 }
             } else {
+                val supportedApps = filteredApps.filter { it.isSupported }
+                val userApps = filteredApps.filter { !it.isSupported && !it.isSystemApp }
+                val systemApps = filteredApps.filter { !it.isSupported && it.isSystemApp }
+                val showSections = userApps.isNotEmpty() || systemApps.isNotEmpty()
+                val isSearching = query.isNotBlank()
+
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
                 ) {
-                    items(filteredApps, key = { it.packageName }, contentType = { "app" }) { app ->
-                        val isSelected = app.packageName in selectedPackages
-                        ListItem(
-                            headlineContent = {
-                                Text(
-                                    text = app.appName,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                    if (!showSections) {
+                        items(filteredApps, key = { it.packageName }, contentType = { "app" }) { app ->
+                            AppPickerRow(
+                                app = app,
+                                isSelected = app.packageName in selectedPackages,
+                                appRepository = appRepository,
+                                onToggle = { onToggleApp(app.packageName) }
+                            )
+                        }
+                    } else {
+                        val sections = listOf(
+                            Triple("Supported apps", supportedApps, supportedExpanded || isSearching) to {
+                                supportedExpanded = !supportedExpanded
                             },
-                            supportingContent = {
-                                Text(
-                                    text = app.packageName,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                            Triple("User installed apps", userApps, userAppsExpanded || isSearching) to {
+                                userAppsExpanded = !userAppsExpanded
                             },
-                            leadingContent = {
-                                LazyAppIcon(
-                                    packageName = app.packageName,
-                                    appRepository = appRepository,
-                                    modifier = Modifier.size(40.dp)
+                            Triple("System apps", systemApps, systemAppsExpanded || isSearching) to {
+                                systemAppsExpanded = !systemAppsExpanded
+                            }
+                        ).filter { it.first.second.isNotEmpty() }
+
+                        sections.forEach { (data, onToggle) ->
+                            val (sectionTitle, sectionApps, isExpanded) = data
+                            item(key = "__header_$sectionTitle", contentType = "header") {
+                                ExpandableSectionHeader(
+                                    title = sectionTitle,
+                                    count = sectionApps.size,
+                                    expanded = isExpanded,
+                                    onToggle = onToggle,
+                                    modifier = Modifier.padding(horizontal = 16.dp)
                                 )
-                            },
-                            trailingContent = {
-                                Checkbox(
-                                    checked = isSelected,
-                                    onCheckedChange = { onToggleApp(app.packageName) }
-                                )
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onToggleApp(app.packageName) }
-                        )
+                            }
+                            if (isExpanded) {
+                                items(sectionApps, key = { it.packageName }, contentType = { "app" }) { app ->
+                                    AppPickerRow(
+                                        app = app,
+                                        isSelected = app.packageName in selectedPackages,
+                                        appRepository = appRepository,
+                                        onToggle = { onToggleApp(app.packageName) }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun AppPickerRow(
+    app: InstalledApp,
+    isSelected: Boolean,
+    appRepository: AppRepository,
+    onToggle: () -> Unit
+) {
+    ListItem(
+        headlineContent = {
+            Text(
+                text = app.appName,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        supportingContent = {
+            Text(
+                text = app.packageName,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        leadingContent = {
+            LazyAppIcon(
+                packageName = app.packageName,
+                appRepository = appRepository,
+                modifier = Modifier.size(40.dp)
+            )
+        },
+        trailingContent = {
+            Checkbox(
+                checked = isSelected,
+                onCheckedChange = { onToggle() }
+            )
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+    )
 }

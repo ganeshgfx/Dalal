@@ -13,7 +13,9 @@ data class InstalledApp(
     val icon: Bitmap?,
     val activityName: String,
     val isEnabled: Boolean,
-    val enabledState: Int
+    val enabledState: Int,
+    val isSupported: Boolean = true,
+    val isSystemApp: Boolean = false
 ) {
     /**
      * Full component name for explicit intent targeting.

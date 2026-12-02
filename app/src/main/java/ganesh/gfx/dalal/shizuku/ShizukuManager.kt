@@ -462,9 +462,13 @@ class ShizukuManager(private val packageManager: PackageManager) {
         return runPackageOperation(packageName, operation)
     }
 
+    suspend fun isServiceReady(): Boolean {
+        if (_state.value != ShizukuState.Ready) return false
+        return isBound || awaitServiceBind()
+    }
+
     suspend fun readFileAsync(path: String): String? {
-        if (_state.value != ShizukuState.Ready) return null
-        if (!isBound && !awaitServiceBind()) return null
+        if (!isServiceReady()) return null
         return try {
             packageManagerService?.readTextFile(path)
         } catch (e: Exception) {

@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import ganesh.gfx.dalal.ui.theme.GlassSurface
 import ganesh.gfx.dalal.ui.viewmodel.DispatcherViewModel
 
 @Composable
@@ -77,11 +78,12 @@ private fun StatusCard(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null
 ) {
-    Surface(
+    GlassSurface(
         modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 2.dp
+        shape = MaterialTheme.shapes.extraLarge,
+        tint = MaterialTheme.colorScheme.surfaceContainerHigh,
+        alpha = 0.68f,
+        fallbackAlpha = 0.90f
     ) {
         Column(
             modifier = Modifier.padding(24.dp),

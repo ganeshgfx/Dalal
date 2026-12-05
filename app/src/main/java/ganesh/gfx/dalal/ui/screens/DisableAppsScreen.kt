@@ -88,6 +88,9 @@ import ganesh.gfx.dalal.receiver.AppShortcutHelper
 import ganesh.gfx.dalal.ui.components.LazyAppIcon
 import ganesh.gfx.dalal.ui.components.PermissionStatus
 import ganesh.gfx.dalal.ui.components.RestoreWidgetsDialog
+import ganesh.gfx.dalal.ui.theme.GlassSurface
+import ganesh.gfx.dalal.ui.theme.glassListItemColors
+import ganesh.gfx.dalal.ui.theme.glassTopAppBarColors
 import ganesh.gfx.dalal.ui.viewmodel.DispatcherViewModel
 import ganesh.gfx.dalal.widget.AppShortcutWidgetProvider
 import kotlinx.coroutines.Dispatchers
@@ -257,10 +260,12 @@ fun DisableAppsScreen(
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = Color.Transparent,
         topBar = {
             val homeTitle = if (onNavigateToSettings != null) "Dalal" else "Disable Apps"
             TopAppBar(
                 scrollBehavior = scrollBehavior,
+                colors = glassTopAppBarColors(),
                 title = {
                     if (!isSelectingApps && isSearching) {
                         TextField(
@@ -495,10 +500,11 @@ fun DisableAppsScreen(
                 }
 
                 if (missingWidgetApps.isNotEmpty() && !isBusy) {
-                    ElevatedCard(
-                        colors = CardDefaults.elevatedCardColors(
-                            containerColor = MaterialTheme.colorScheme.tertiaryContainer
-                        ),
+                    GlassSurface(
+                        shape = RoundedCornerShape(24.dp),
+                        tint = MaterialTheme.colorScheme.tertiaryContainer,
+                        alpha = 0.68f,
+                        fallbackAlpha = 0.90f,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 6.dp)
@@ -531,10 +537,11 @@ fun DisableAppsScreen(
                 }
 
                 if (activeLastLaunched != null && !isBusy) {
-                    ElevatedCard(
-                        colors = CardDefaults.elevatedCardColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer
-                        ),
+                    GlassSurface(
+                        shape = RoundedCornerShape(24.dp),
+                        tint = MaterialTheme.colorScheme.secondaryContainer,
+                        alpha = 0.68f,
+                        fallbackAlpha = 0.90f,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -649,6 +656,7 @@ fun DisableAppsScreen(
             text = {
                 Column {
                     ListItem(
+                        colors = glassListItemColors(),
                         headlineContent = { Text("Open app") },
                         leadingContent = {
                             Icon(Icons.Outlined.OpenInNew, contentDescription = null)
@@ -661,6 +669,7 @@ fun DisableAppsScreen(
                             }
                     )
                     ListItem(
+                        colors = glassListItemColors(),
                         headlineContent = { Text("Add to Home screen") },
                         supportingContent = { Text("Create shortcut that enables & opens app") },
                         leadingContent = {
@@ -682,6 +691,7 @@ fun DisableAppsScreen(
                             }
                     )
                     ListItem(
+                        colors = glassListItemColors(),
                         headlineContent = { Text("Add 1x1 widget") },
                         supportingContent = { Text("Home screen icon without shortcut badge") },
                         leadingContent = {
@@ -707,6 +717,7 @@ fun DisableAppsScreen(
                     )
                     if (selectedMenuApp.isEnabled) {
                         ListItem(
+                            colors = glassListItemColors(),
                             headlineContent = { Text("Disable now") },
                             leadingContent = {
                                 Icon(Icons.Outlined.PauseCircle, contentDescription = null)

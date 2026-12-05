@@ -53,11 +53,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
 import ganesh.gfx.dalal.data.AppRepository
 import ganesh.gfx.dalal.domain.model.AutoOpenFileRule
 import ganesh.gfx.dalal.domain.model.FileMatchType
 import ganesh.gfx.dalal.domain.model.InstalledApp
 import ganesh.gfx.dalal.ui.components.LazyAppIcon
+import ganesh.gfx.dalal.ui.theme.glassLargeTopAppBarColors
+import ganesh.gfx.dalal.ui.theme.glassListItemColors
 import ganesh.gfx.dalal.ui.viewmodel.DispatcherViewModel
 import kotlinx.coroutines.launch
 
@@ -92,9 +95,11 @@ fun AutoOpenFilesScreen(
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             LargeTopAppBar(
                 title = { Text("Auto-Open Files") },
+                colors = glassLargeTopAppBarColors(),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")

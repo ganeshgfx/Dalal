@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ganesh.gfx.dalal.data.AppRepository
 import ganesh.gfx.dalal.domain.model.InstalledApp
+import ganesh.gfx.dalal.ui.theme.GlassSurface
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -51,8 +52,8 @@ fun AppGridItem(
     onLongClick: (() -> Unit)? = null
 ) {
     val imageBitmap = remember(icon) { icon?.asImageBitmap() }
-    val shape = RoundedCornerShape(16.dp)
-    Surface(
+    val shape = RoundedCornerShape(20.dp)
+    GlassSurface(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
@@ -63,7 +64,9 @@ fun AppGridItem(
             )
             .semantics { contentDescription = "Open with $appName" },
         shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh
+        tint = MaterialTheme.colorScheme.surfaceContainerHigh,
+        alpha = 0.62f,
+        fallbackAlpha = 0.88f
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
@@ -101,11 +104,16 @@ fun ShowAllAppsGridItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest
+    val shape = RoundedCornerShape(20.dp)
+    GlassSurface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .clickable(onClick = onClick),
+        shape = shape,
+        tint = MaterialTheme.colorScheme.surfaceContainerHighest,
+        alpha = 0.68f,
+        fallbackAlpha = 0.90f
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),

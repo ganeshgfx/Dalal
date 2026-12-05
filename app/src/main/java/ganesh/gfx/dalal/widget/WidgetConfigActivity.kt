@@ -31,6 +31,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -45,6 +47,7 @@ import ganesh.gfx.dalal.data.AppRepository
 import ganesh.gfx.dalal.data.PreferencesRepository
 import ganesh.gfx.dalal.domain.model.InstalledApp
 import ganesh.gfx.dalal.ui.components.LazyAppIcon
+import ganesh.gfx.dalal.ui.theme.DalalAmbientBackground
 import ganesh.gfx.dalal.ui.theme.DalalTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -85,6 +88,7 @@ class WidgetConfigActivity : ComponentActivity() {
             }
 
             DalalTheme(darkTheme = darkTheme) {
+                DalalAmbientBackground {
                 var apps by remember { mutableStateOf<List<InstalledApp>?>(null) }
                 var query by remember { mutableStateOf("") }
 
@@ -110,9 +114,14 @@ class WidgetConfigActivity : ComponentActivity() {
                 }
 
                 Scaffold(
+                    containerColor = Color.Transparent,
                     topBar = {
                         TopAppBar(
                             title = { Text("Select App for Widget") },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = Color.Transparent,
+                                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
+                            ),
                             navigationIcon = {
                                 IconButton(onClick = { finish() }) {
                                     Icon(Icons.Default.Close, contentDescription = "Cancel")
@@ -211,6 +220,7 @@ class WidgetConfigActivity : ComponentActivity() {
                             }
                         }
                     }
+                }
                 }
             }
         }

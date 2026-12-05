@@ -1,7 +1,10 @@
 package ganesh.gfx.dalal.ui.screens
 
 import android.Manifest
+import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,6 +32,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Error
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
@@ -68,14 +72,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import ganesh.gfx.dalal.data.PreferencesRepository
+import ganesh.gfx.dalal.launcher.LauncherActivity
 import ganesh.gfx.dalal.service.ScreenLockMonitorService
 import ganesh.gfx.dalal.shizuku.ShizukuManager
 import ganesh.gfx.dalal.ui.components.RestoreWidgetsDialog
+import ganesh.gfx.dalal.ui.theme.glassLargeTopAppBarColors
+import ganesh.gfx.dalal.ui.theme.glassListItemColors
 import ganesh.gfx.dalal.ui.viewmodel.DispatcherViewModel
 import ganesh.gfx.dalal.widget.AppShortcutWidgetProvider
 import kotlinx.coroutines.Dispatchers
@@ -200,9 +208,11 @@ fun SettingsScreen(
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             LargeTopAppBar(
                 title = { Text("Settings") },
+                colors = glassLargeTopAppBarColors(),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -228,6 +238,7 @@ fun SettingsScreen(
             )
 
             ListItem(
+                colors = glassListItemColors(),
                 headlineContent = { Text("Connection Status") },
                 supportingContent = {
                     Text(
@@ -262,6 +273,7 @@ fun SettingsScreen(
 
             if (shizukuState is DispatcherViewModel.ShizukuUiState.NoPermission) {
                 ListItem(
+                colors = glassListItemColors(),
                     headlineContent = { Text("Grant Permission") },
                     supportingContent = { Text("Tap to request Shizuku permission") },
                     modifier = Modifier
@@ -274,6 +286,7 @@ fun SettingsScreen(
             }
 
             ListItem(
+                colors = glassListItemColors(),
                 headlineContent = { Text("Start/Stop Integration") },
                 supportingContent = { Text("Use thedjchi/Shizuku intents to start and stop Shizuku") },
                 leadingContent = {
@@ -305,6 +318,7 @@ fun SettingsScreen(
                     shizukuState is DispatcherViewModel.ShizukuUiState.NoPermission
 
                 ListItem(
+                colors = glassListItemColors(),
                     headlineContent = { Text("Shizuku Service") },
                     supportingContent = {
                         Row(
@@ -346,6 +360,7 @@ fun SettingsScreen(
                 )
 
                 ListItem(
+                colors = glassListItemColors(),
                     headlineContent = { Text("Intent Auth Token") },
                     supportingContent = {
                         Text(
@@ -368,6 +383,7 @@ fun SettingsScreen(
                     viewModel.resolveShizukuPackage(shizukuPackage, shizukuStartAction)
                 }
                 ListItem(
+                colors = glassListItemColors(),
                     headlineContent = { Text("Shizuku Package") },
                     supportingContent = {
                         Text(
@@ -387,6 +403,7 @@ fun SettingsScreen(
                 )
 
                 ListItem(
+                colors = glassListItemColors(),
                     headlineContent = { Text("Intent Actions") },
                     supportingContent = {
                         val startAct = shizukuStartAction.ifBlank { ShizukuManager.DEFAULT_START_ACTION }
@@ -402,6 +419,7 @@ fun SettingsScreen(
                 )
 
                 ListItem(
+                colors = glassListItemColors(),
                     headlineContent = { Text("Auto-start when needed") },
                     supportingContent = { Text("Start Shizuku automatically before enabling a disabled app") },
                     trailingContent = {
@@ -424,6 +442,7 @@ fun SettingsScreen(
                 )
 
                 ListItem(
+                colors = glassListItemColors(),
                     headlineContent = { Text("Auto-stop after launch") },
                     supportingContent = { Text("Stop Shizuku automatically after enabling and launching an app") },
                     trailingContent = {
@@ -457,6 +476,7 @@ fun SettingsScreen(
             )
 
             ListItem(
+                colors = glassListItemColors(),
                 headlineContent = { Text("Theme") },
                 supportingContent = {
                     SingleChoiceSegmentedButtonRow(
@@ -500,6 +520,84 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
+            // Home Launcher Section
+            val launcherComponent = remember(context) {
+                ComponentName(context, LauncherActivity::class.java)
+            }
+            var launcherEnabled by remember {
+                mutableStateOf(
+                    context.packageManager.getComponentEnabledSetting(launcherComponent) !=
+                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                )
+            }
+
+            Text(
+                text = "Home Launcher",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+
+            ListItem(
+                colors = glassListItemColors(),
+                headlineContent = { Text("Enable Dalal Launcher") },
+                supportingContent = { Text("Show Dalal Launcher in system default Home app picker") },
+                leadingContent = {
+                    Icon(Icons.Outlined.Home, contentDescription = null)
+                },
+                trailingContent = {
+                    Switch(
+                        checked = launcherEnabled,
+                        onCheckedChange = { enabled ->
+                            launcherEnabled = enabled
+                            context.packageManager.setComponentEnabledSetting(
+                                launcherComponent,
+                                if (enabled) {
+                                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                                } else {
+                                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                                },
+                                PackageManager.DONT_KILL_APP
+                            )
+                        }
+                    )
+                }
+            )
+
+            if (launcherEnabled) {
+                ListItem(
+                    colors = glassListItemColors(),
+                    headlineContent = { Text("Set as Default Launcher") },
+                    supportingContent = { Text("Open Android Home app settings") },
+                    leadingContent = {
+                        Icon(Icons.Outlined.Apps, contentDescription = null)
+                    },
+                    trailingContent = {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                    },
+                    modifier = Modifier.clickable {
+                        context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
+                    }
+                )
+
+                ListItem(
+                    colors = glassListItemColors(),
+                    headlineContent = { Text("Open Dalal Launcher") },
+                    supportingContent = { Text("Preview blurred home screen and app drawer") },
+                    leadingContent = {
+                        Icon(Icons.Outlined.OpenInNew, contentDescription = null)
+                    },
+                    trailingContent = {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                    },
+                    modifier = Modifier.clickable {
+                        context.startActivity(Intent(context, LauncherActivity::class.java))
+                    }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
             // Dispatcher Section
             Text(
                 text = "Dispatcher",
@@ -509,6 +607,7 @@ fun SettingsScreen(
             )
 
             ListItem(
+                colors = glassListItemColors(),
                 headlineContent = { Text("Auto-Open Links") },
                 supportingContent = {
                     val count = autoOpenRules.size
@@ -532,6 +631,7 @@ fun SettingsScreen(
             )
 
             ListItem(
+                colors = glassListItemColors(),
                 headlineContent = { Text("Auto-Open Files") },
                 supportingContent = {
                     val count = autoOpenFileRules.size
@@ -555,6 +655,7 @@ fun SettingsScreen(
             )
 
             ListItem(
+                colors = glassListItemColors(),
                 headlineContent = { Text("Additional Enabled Apps") },
                 supportingContent = {
                     val count = additionalApps.size
@@ -578,6 +679,7 @@ fun SettingsScreen(
             )
 
             ListItem(
+                colors = glassListItemColors(),
                 headlineContent = { Text("Excluded Apps") },
                 supportingContent = {
                     val count = excludedApps.size
@@ -601,6 +703,7 @@ fun SettingsScreen(
             )
 
             ListItem(
+                colors = glassListItemColors(),
                 headlineContent = { Text("Disable Apps") },
                 supportingContent = {
                     val count = appsToDisable.size
@@ -624,6 +727,7 @@ fun SettingsScreen(
             )
 
             ListItem(
+                colors = glassListItemColors(),
                 headlineContent = { Text("Auto-disable on lock") },
                 supportingContent = {
                     Text("Automatically disable selected apps after screen is locked")
@@ -643,6 +747,7 @@ fun SettingsScreen(
             )
 
             ListItem(
+                colors = glassListItemColors(),
                 headlineContent = { Text("Auto-disable delay") },
                 supportingContent = {
                     val unit = if (autoDisableDelayMinutes == 1) "minute" else "minutes"
@@ -670,6 +775,7 @@ fun SettingsScreen(
             )
 
             ListItem(
+                colors = glassListItemColors(),
                 headlineContent = { Text("Import Settings") },
                 supportingContent = { Text("Auto-saved to Documents/Dalal/${PreferencesRepository.BACKUP_FILE_NAME}. Tap to restore.") },
                 leadingContent = {
@@ -685,6 +791,7 @@ fun SettingsScreen(
             if (missingWidgetApps.isNotEmpty()) {
                 val count = missingWidgetApps.size
                 ListItem(
+                colors = glassListItemColors(),
                     headlineContent = { Text("Restore Home Widgets") },
                     supportingContent = {
                         Text("$count backed-up ${if (count == 1) "widget" else "widgets"} not on home screen")
@@ -712,6 +819,7 @@ fun SettingsScreen(
             )
 
             ListItem(
+                colors = glassListItemColors(),
                 headlineContent = { Text("Dalal — Link Dispatcher") },
                 supportingContent = { Text("Enable disabled apps to handle incoming links via Shizuku.") },
                 leadingContent = {

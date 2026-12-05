@@ -41,6 +41,8 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import ganesh.gfx.dalal.domain.model.InstalledApp
+import ganesh.gfx.dalal.ui.theme.GlassSurface
+import ganesh.gfx.dalal.ui.theme.WindowBlurEffect
 import kotlinx.coroutines.launch
 import android.graphics.Color as AndroidColor
 
@@ -117,6 +119,8 @@ fun AutoOpeningOverlay(
         label = "pulse_two"
     )
 
+    WindowBlurEffect(enabled = true, blurBehindRadius = 64)
+
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
@@ -153,12 +157,14 @@ fun AutoOpeningOverlay(
                 trackColor = accentColor.copy(alpha = 0.20f)
             )
 
-            // App icon centered inside
-            Surface(
+            // App icon centered inside frosted glass pill
+            GlassSurface(
                 shape = CircleShape,
-                color = containerColor,
-                tonalElevation = 6.dp,
-                shadowElevation = 8.dp
+                tint = containerColor,
+                alpha = 0.72f,
+                fallbackAlpha = 0.94f,
+                borderAlpha = 0.30f,
+                shadowElevation = 10.dp
             ) {
                 Box(
                     modifier = Modifier.size(80.dp),

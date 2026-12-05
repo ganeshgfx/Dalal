@@ -65,6 +65,26 @@
             </intent-filter>
         </activity>
 
+        <!-- Home Screen Launcher activity -->
+        <activity
+            android:name=".launcher.LauncherActivity"
+            android:enabled="true"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:clearTaskOnLaunch="true"
+            android:stateNotNeeded="true"
+            android:taskAffinity=""
+            android:label="@string/launcher_name"
+            android:theme="@style/Theme.Dalal.Launcher"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <!-- Link receiver: ACTION_VIEW for http/https URLs -->
         <activity
             android:name=".receiver.LinkReceiverActivity"

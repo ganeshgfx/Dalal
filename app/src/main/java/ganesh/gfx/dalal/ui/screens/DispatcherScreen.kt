@@ -53,6 +53,8 @@ import ganesh.gfx.dalal.ui.components.ExpandableSectionHeader
 import ganesh.gfx.dalal.ui.components.LoadingIndicator
 import ganesh.gfx.dalal.ui.components.ShowAllAppsGridItem
 import ganesh.gfx.dalal.ui.components.categorizedAppSections
+import ganesh.gfx.dalal.ui.theme.WindowBlurEffect
+import ganesh.gfx.dalal.ui.theme.rememberCrossWindowBlurEnabled
 import ganesh.gfx.dalal.ui.viewmodel.DispatcherViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -110,11 +112,16 @@ fun DispatcherScreen(
             }
         }
         else -> {
+            WindowBlurEffect(enabled = true, blurBehindRadius = 48)
+            val blurEnabled by rememberCrossWindowBlurEnabled()
             ModalBottomSheet(
                 onDismissRequest = onDismiss,
                 sheetState = sheetState,
                 dragHandle = { BottomSheetDefaults.DragHandle() },
-                scrimColor = Color.Transparent,
+                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(
+                    alpha = if (blurEnabled) 0.78f else 0.95f
+                ),
+                scrimColor = Color.Black.copy(alpha = 0.16f),
                 contentWindowInsets = { WindowInsets(0) }
             ) {
                 Column(

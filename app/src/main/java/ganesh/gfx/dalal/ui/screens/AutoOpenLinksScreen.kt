@@ -54,11 +54,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
 import ganesh.gfx.dalal.data.AppRepository
 import ganesh.gfx.dalal.domain.model.AutoOpenRule
 import ganesh.gfx.dalal.domain.model.InstalledApp
 import ganesh.gfx.dalal.domain.model.LinkMatchType
 import ganesh.gfx.dalal.ui.components.LazyAppIcon
+import ganesh.gfx.dalal.ui.theme.glassLargeTopAppBarColors
+import ganesh.gfx.dalal.ui.theme.glassListItemColors
 import ganesh.gfx.dalal.ui.viewmodel.DispatcherViewModel
 import kotlinx.coroutines.launch
 
@@ -101,9 +104,11 @@ fun AutoOpenLinksScreen(
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             LargeTopAppBar(
                 title = { Text("Auto-Open Links") },
+                colors = glassLargeTopAppBarColors(),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -158,6 +163,7 @@ fun AutoOpenLinksScreen(
                     val targetApp = appsByPackage[rule.packageName]
                     val typeLabel = if (rule.matchType == LinkMatchType.DOMAIN) "Domain" else "Deeplink"
                     ListItem(
+                colors = glassListItemColors(),
                         headlineContent = {
                             Text(
                                 text = rule.pattern,
@@ -261,6 +267,7 @@ fun AutoOpenLinksScreen(
                         parsedUri?.let { AutoOpenRule.suggestDomain(it) }.orEmpty()
                     }
                     ListItem(
+                colors = glassListItemColors(),
                         headlineContent = {
                             Text(
                                 text = domain.ifEmpty { url },
@@ -436,6 +443,7 @@ private fun AutoOpenRuleEditorDialog(
                         items(filteredApps, key = { it.packageName }) { app ->
                             val isCurrent = app.packageName == draft.initialPackageName
                             ListItem(
+                colors = glassListItemColors(),
                                 headlineContent = {
                                     Text(
                                         text = app.appName,

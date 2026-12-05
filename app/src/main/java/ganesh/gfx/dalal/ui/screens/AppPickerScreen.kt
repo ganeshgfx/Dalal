@@ -42,10 +42,13 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
 import ganesh.gfx.dalal.data.AppRepository
 import ganesh.gfx.dalal.domain.model.InstalledApp
 import ganesh.gfx.dalal.ui.components.ExpandableSectionHeader
 import ganesh.gfx.dalal.ui.components.LazyAppIcon
+import ganesh.gfx.dalal.ui.theme.glassLargeTopAppBarColors
+import ganesh.gfx.dalal.ui.theme.glassListItemColors
 import ganesh.gfx.dalal.ui.viewmodel.DispatcherViewModel
 import kotlinx.coroutines.launch
 
@@ -159,9 +162,11 @@ private fun AppPickerScreen(
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             LargeTopAppBar(
                 title = { Text(title) },
+                colors = glassLargeTopAppBarColors(),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -308,6 +313,7 @@ private fun AppPickerRow(
     onLongClick: (() -> Unit)? = null
 ) {
     ListItem(
+        colors = glassListItemColors(),
         headlineContent = {
             Text(
                 text = app.appName,

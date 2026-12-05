@@ -47,6 +47,7 @@ class PreferencesRepository(private val context: Context) {
         private val THEME_KEY = stringPreferencesKey("theme_mode")
         private val ADDITIONAL_APPS_KEY = stringSetPreferencesKey("additional_apps")
         private val PINNED_APPS_KEY = stringSetPreferencesKey("pinned_apps")
+        private val HOME_PINNED_APPS_KEY = stringSetPreferencesKey("home_pinned_apps")
         private val EXCLUDED_APPS_KEY = stringSetPreferencesKey("excluded_apps")
         private val DISABLE_APPS_KEY = stringSetPreferencesKey("disable_apps")
         private val AUTO_OPEN_RULES_KEY = stringPreferencesKey("auto_open_rules")
@@ -96,6 +97,10 @@ class PreferencesRepository(private val context: Context) {
 
     val pinnedApps: Flow<Set<String>> = context.dataStore.data.map { prefs ->
         prefs[PINNED_APPS_KEY] ?: emptySet()
+    }
+
+    val homePinnedApps: Flow<Set<String>> = context.dataStore.data.map { prefs ->
+        prefs[HOME_PINNED_APPS_KEY] ?: emptySet()
     }
 
     val excludedApps: Flow<Set<String>> = context.dataStore.data.map { prefs ->
@@ -294,6 +299,11 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun togglePinnedApp(packageName: String) {
         togglePackageInSet(PINNED_APPS_KEY, packageName)
+        syncBackupToDocuments()
+    }
+
+    suspend fun toggleHomePinnedApp(packageName: String) {
+        togglePackageInSet(HOME_PINNED_APPS_KEY, packageName)
         syncBackupToDocuments()
     }
 

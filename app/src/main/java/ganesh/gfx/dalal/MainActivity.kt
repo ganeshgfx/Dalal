@@ -23,6 +23,7 @@ import ganesh.gfx.dalal.ui.screens.AutoOpenLinksScreen
 import ganesh.gfx.dalal.ui.screens.DisableAppsScreen
 import ganesh.gfx.dalal.ui.screens.ExcludedAppsScreen
 import ganesh.gfx.dalal.ui.screens.SettingsScreen
+import ganesh.gfx.dalal.ui.theme.DalalAmbientBackground
 import ganesh.gfx.dalal.ui.theme.DalalTheme
 import ganesh.gfx.dalal.ui.viewmodel.DispatcherViewModel
 
@@ -68,7 +69,8 @@ class MainActivity : ComponentActivity() {
                 PreferencesRepository.ThemeMode.DARK -> true
             }
             DalalTheme(darkTheme = darkTheme) {
-                var currentRoute by rememberSaveable { mutableStateOf(MainRoute.HOME) }
+                DalalAmbientBackground {
+                    var currentRoute by rememberSaveable { mutableStateOf(MainRoute.HOME) }
 
                 when (currentRoute) {
                     MainRoute.HOME -> {
@@ -119,6 +121,7 @@ class MainActivity : ComponentActivity() {
                             onBack = { currentRoute = MainRoute.SETTINGS }
                         )
                     }
+                }
                 }
             }
         }

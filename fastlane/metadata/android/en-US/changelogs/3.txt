@@ -1,0 +1,5 @@
+- Add App Manager home screen with fuzzy search, pinned apps, and filtering
+- Add auto-disable on screen lock and custom Shizuku fork support
+- Add app shortcut widgets and Disable All widget
+- Add optional custom home screen launcher with glassmorphism
+- Add local ML Kit Screen OCR digital assistant

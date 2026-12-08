@@ -3,6 +3,8 @@ package ganesh.gfx.dalal.ui.theme
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.PixelFormat
+import android.view.ViewParent
 import android.view.WindowManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -32,8 +34,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
 import java.util.function.Consumer
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -79,18 +83,30 @@ fun rememberCrossWindowBlurEnabled(): State<Boolean> {
 @Composable
 fun WindowBlurEffect(
     enabled: Boolean = true,
-    blurBehindRadius: Int = 48,
+    blurBehindRadius: Int = 64,
     backgroundBlurRadius: Int = 0
 ) {
     val context = LocalContext.current
-    val activity = remember(context) { context.findActivity() }
-    val blurSupported by rememberCrossWindowBlurEnabled()
+    val view = LocalView.current
+    val window = remember(context, view) {
+        var current: ViewParent? = view.parent
+        var dialogWindow: android.view.Window? = null
+        while (current != null) {
+            if (current is DialogWindowProvider) {
+                dialogWindow = current.window
+                break
+            }
+            current = current.parent
+        }
+        dialogWindow ?: context.findActivity()?.window
+    }
 
-    DisposableEffect(activity, enabled, blurSupported, blurBehindRadius, backgroundBlurRadius) {
-        val window = activity?.window
+    DisposableEffect(window, enabled, blurBehindRadius, backgroundBlurRadius) {
         if (window != null) {
-            val active = enabled && blurSupported
-            if (active && blurBehindRadius > 0) {
+            if (enabled && (blurBehindRadius > 0 || backgroundBlurRadius > 0)) {
+                window.setFormat(PixelFormat.TRANSLUCENT)
+            }
+            if (enabled && blurBehindRadius > 0) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
                 window.attributes = window.attributes.apply {
                     this.blurBehindRadius = blurBehindRadius
@@ -101,7 +117,7 @@ fun WindowBlurEffect(
                     this.blurBehindRadius = 0
                 }
             }
-            window.setBackgroundBlurRadius(if (active) backgroundBlurRadius else 0)
+            window.setBackgroundBlurRadius(if (enabled) backgroundBlurRadius else 0)
         }
         onDispose {
             if (window != null) {

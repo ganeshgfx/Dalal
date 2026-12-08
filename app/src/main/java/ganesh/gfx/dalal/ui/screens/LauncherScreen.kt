@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -61,27 +62,36 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import kotlin.math.roundToInt
 import ganesh.gfx.dalal.data.AppRepository
 import ganesh.gfx.dalal.domain.FuzzySearch
 import ganesh.gfx.dalal.domain.model.InstalledApp
@@ -151,7 +161,7 @@ fun LauncherScreen(
     // Native Android cross-window blur behind the launcher window when Drawer or Menu is open
     WindowBlurEffect(
         enabled = drawerOpen || selectedAppForMenu != null,
-        blurBehindRadius = if (selectedAppForMenu != null) 64 else 52
+        blurBehindRadius = 80
     )
 
     val homePinnedApps = remember(apps, homePinnedPackages) {
@@ -249,6 +259,7 @@ fun LauncherScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .alpha(homeContentAlpha)
+                .blur(if (drawerOpen) 24.dp else 0.dp)
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(horizontal = 20.dp, vertical = 12.dp),
@@ -433,27 +444,7 @@ fun LauncherScreen(
                     }
                 }
             } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentAlignment = Alignment.BottomCenter
-                ) {
-                    GlassSurface(
-                        shape = CircleShape,
-                        tint = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        alpha = 0.42f,
-                        fallbackAlpha = 0.78f,
-                        modifier = Modifier.padding(bottom = 20.dp)
-                    ) {
-                        Text(
-                            text = "Swipe up for apps • Long-press to pin here",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                        )
-                    }
-                }
+                Spacer(modifier = Modifier.weight(1f))
             }
 
             // Bottom Frosted Dock: Search + App Drawer Pill
@@ -619,6 +610,52 @@ private fun AppDrawerSheet(
     val gridState = rememberLazyGridState()
     val focusRequester = remember { FocusRequester() }
     val view = LocalView.current
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+
+    val nestedScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (dragOffsetY > 0f && available.y < 0f) {
+                    val consumed = available.y.coerceAtLeast(-dragOffsetY)
+                    dragOffsetY = (dragOffsetY + consumed).coerceAtLeast(0f)
+                    return Offset(0f, consumed)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (source == NestedScrollSource.UserInput && available.y > 0f) {
+                    dragOffsetY = (dragOffsetY + available.y).coerceAtLeast(0f)
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (dragOffsetY > 140f || (dragOffsetY > 24f && available.y > 750f)) {
+                    dragOffsetY = 0f
+                    onClose()
+                    return available
+                }
+                dragOffsetY = 0f
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (dragOffsetY > 140f) {
+                    dragOffsetY = 0f
+                    onClose()
+                } else {
+                    dragOffsetY = 0f
+                }
+                return Velocity.Zero
+            }
+        }
+    }
 
     LaunchedEffect(focusSearchOnOpen) {
         if (focusSearchOnOpen) {
@@ -627,36 +664,46 @@ private fun AppDrawerSheet(
     }
 
     GlassSurface(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .offset { IntOffset(0, dragOffsetY.roundToInt()) }
+            .nestedScroll(nestedScrollConnection),
         shape = RoundedCornerShape(0.dp),
         tint = MaterialTheme.colorScheme.surfaceContainer,
-        alpha = 0.64f,
+        alpha = 0.72f,
         fallbackAlpha = 0.94f,
         borderAlpha = 0.14f
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures(
+                        onDragStart = { dragOffsetY = 0f },
+                        onDragEnd = {
+                            if (dragOffsetY > 140f) {
+                                dragOffsetY = 0f
+                                onClose()
+                            } else {
+                                dragOffsetY = 0f
+                            }
+                        },
+                        onDragCancel = { dragOffsetY = 0f },
+                        onVerticalDrag = { _, dragAmount ->
+                            if (dragOffsetY > 0f || dragAmount > 0f) {
+                                dragOffsetY = (dragOffsetY + dragAmount).coerceAtLeast(0f)
+                            }
+                        }
+                    )
+                }
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(horizontal = 16.dp)
         ) {
-            // Drag handle area (swipe down to close)
+            // Drag handle area
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .pointerInput(Unit) {
-                        var totalDrag = 0f
-                        detectVerticalDragGestures(
-                            onDragStart = { totalDrag = 0f },
-                            onVerticalDrag = { _, dragAmount ->
-                                totalDrag += dragAmount
-                                if (totalDrag > 64f) {
-                                    onClose()
-                                }
-                            }
-                        )
-                    }
                     .padding(top = 10.dp, bottom = 10.dp),
                 contentAlignment = Alignment.Center
             ) {

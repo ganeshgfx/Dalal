@@ -112,16 +112,16 @@ fun DispatcherScreen(
             }
         }
         else -> {
-            WindowBlurEffect(enabled = true, blurBehindRadius = 48)
+            WindowBlurEffect(enabled = true, blurBehindRadius = 64)
             val blurEnabled by rememberCrossWindowBlurEnabled()
             ModalBottomSheet(
                 onDismissRequest = onDismiss,
                 sheetState = sheetState,
                 dragHandle = { BottomSheetDefaults.DragHandle() },
                 containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(
-                    alpha = if (blurEnabled) 0.78f else 0.95f
+                    alpha = if (blurEnabled) 0.72f else 0.95f
                 ),
-                scrimColor = Color.Black.copy(alpha = 0.16f),
+                scrimColor = Color.Black.copy(alpha = 0.14f),
                 contentWindowInsets = { WindowInsets(0) }
             ) {
                 Column(

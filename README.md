@@ -13,15 +13,16 @@ Android hides disabled apps from the launcher, share sheet, and "Open With" dial
 ## Features
 
 - **App manager home screen** – browse installed and disabled apps with **fuzzy search**, package filtering, pinned apps, lazy-loaded cached icons, and one-tap enable/disable/launch
+- **Custom home screen launcher** – optional default Android launcher (`LauncherActivity` / `LauncherScreen`) over your live wallpaper with translucent glass surfaces and cross-window blur, clock/date header, pinned home apps, one-tap freeze-all, and a swipe-up app drawer with fuzzy search and **All / Frozen / Active** filters
 - **Intercepts links & shares** – registers as an `ACTION_VIEW` handler for `http`/`https` and an `ACTION_SEND` handler for shared text
 - **Open With for files** – handles `ACTION_VIEW` (`content`/`file`), `ACTION_SEND`, and `ACTION_SEND_MULTIPLE` (`*/*`) so disabled apps can open or receive files
 - **Auto-open rules** – configure per-domain/URL-pattern rules for links and MIME/extension rules for files to skip the picker and launch directly
-- **Home screen shortcuts & widgets** – pin any app as a launcher shortcut or widget (`AppShortcutWidgetProvider`) that enables the app via Shizuku if disabled and launches it
+- **Home screen shortcuts & widgets** – pin any app as a launcher shortcut or widget (`AppShortcutWidgetProvider`) that enables the app via Shizuku if disabled and launches it, plus a **Disable All** widget (`DisableAllWidgetProvider`) to freeze your auto-disable list in one tap
 - **Auto-disable on screen lock** – optional foreground monitor (`ScreenLockMonitorService`) that automatically disables selected apps after a configurable delay when the screen locks
 - **Additional & excluded apps** – pin extra apps to always appear in the picker, hide apps you never want to see, or toggle **Show all supported apps**
 - **Shizuku fork integration** – supports `thedjchi/Shizuku` start/stop broadcast intents with optional auto-start before use and auto-stop after use
 - **Backup & restore** – export and import Dalal settings and rules
-- **Material 3 UI** – Compose UI and bottom-sheet pickers with adaptive theming (light / dark / system)
+- **Material 3 & glass UI** – Compose UI, translucent glass/blur sheets and overlays (`AutoOpeningOverlay`), with adaptive theming (light / dark / system)
 - **No root required** – Shizuku works with wireless ADB or root mode; no persistent root shell needed
 
 ---
@@ -41,18 +42,19 @@ Android hides disabled apps from the launcher, share sheet, and "Open With" dial
 1. Install [Shizuku](https://play.google.com/store/apps/details?id=moe.shizuku.privileged.api) (or a supported fork like `thedjchi/Shizuku`) and start it via wireless ADB or root
 2. Install Dalal (sideload APK from [Releases](../../releases))
 3. Open Dalal — tap the Shizuku status banner or open **Settings** to grant Shizuku permission
-4. *(Optional)* Set Dalal as your default browser / link handler (**Settings → Apps → Default apps → Browser**)
-5. Manage, pin, or disable apps from the home screen, or open any link/file to pick a (possibly disabled) app from the Dalal bottom sheet
+4. *(Optional)* Set Dalal as your default browser / link handler (**Settings → Apps → Default apps → Browser**) or default home launcher (**Settings → Launcher → Set as Default Launcher**)
+5. Manage, pin, or disable apps from the home screen, launch frozen apps from the app drawer or widgets, or open any link/file to pick a (possibly disabled) app from the Dalal bottom sheet
 
 ---
 
 ## How It Works
 
 ```
-Link / File / Shortcut arrives
+Link / File / Shortcut / Launcher event arrives
   ├── http(s) / text ──► LinkReceiverActivity / ShareReceiverActivity ──► DispatcherViewModel
   ├── file / share   ──► OpenWithReceiverActivity                       ──► OpenWithViewModel
-  └── widget / pin   ──► ShortcutLaunchActivity
+  ├── widget / pin   ──► ShortcutLaunchActivity
+  └── home / drawer  ──► LauncherActivity                               ──► LauncherScreen
         │
         ▼
   Find handlers (MATCH_DISABLED_COMPONENTS) & check AutoOpenRule / AutoOpenFileRule
@@ -62,8 +64,9 @@ Link / File / Shortcut arrives
                                  └── IPackageManagerService (UserService: enable package)
                                        └── resolve activity & dispatch / launch
 
-Screen turns off (optional)
-  └── ScreenLockMonitorService ──► wait configured delay ──► disable selected apps via Shizuku
+Disable / Freeze triggered (Screen turns off / Disable-All widget / Launcher Freeze-All)
+  └── ScreenLockMonitorService / DisableAllWidgetActivity / LauncherActivity
+        └── disable selected apps via Shizuku
 ```
 
 ---

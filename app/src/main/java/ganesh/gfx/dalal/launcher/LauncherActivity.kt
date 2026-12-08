@@ -2,6 +2,7 @@ package ganesh.gfx.dalal.launcher
 
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.PixelFormat
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
@@ -48,6 +49,7 @@ class LauncherActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.setFormat(PixelFormat.TRANSLUCENT)
         enableEdgeToEdge()
 
         preferencesRepository = PreferencesRepository(applicationContext)

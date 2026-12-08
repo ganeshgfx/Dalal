@@ -22,15 +22,29 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntOffsetAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -42,14 +56,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -104,11 +123,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import ganesh.gfx.dalal.data.PreferencesRepository
@@ -207,6 +229,11 @@ private fun CircleToSearchScreen(
     var selectedLineIndices by remember(activeBitmap) { mutableStateOf(setOf<Int>()) }
     var cropRect by remember(activeBitmap) { mutableStateOf<Rect?>(null) }
     var showAllTextSheet by remember(activeBitmap) { mutableStateOf(false) }
+    var uiEntered by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        uiEntered = true
+    }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -294,9 +321,11 @@ private fun CircleToSearchScreen(
         if (bitmap != null) {
             CircleCanvas(
                 bitmap = bitmap,
+                isProcessing = isProcessing,
                 lines = ocrResult?.lines.orEmpty(),
                 selectedLineIndices = selectedLineIndices,
                 cropRect = cropRect,
+                uiEntered = uiEntered,
                 onTapPoint = { imgX, imgY, padPx ->
                     if (cropRect != null) {
                         val r = cropRect!!
@@ -328,6 +357,19 @@ private fun CircleToSearchScreen(
                         selectedLineIndices = emptySet()
                     }
                     cropRect = newRect
+                },
+                onCopySelectedText = {
+                    if (selectedLinesText.isNotEmpty()) {
+                        copyTextToClipboard(context, selectedLinesText)
+                    }
+                },
+                onShareSelectedText = {
+                    if (selectedLinesText.isNotEmpty()) {
+                        shareText(context, selectedLinesText)
+                    }
+                },
+                onClearSelection = {
+                    selectedLineIndices = emptySet()
                 }
             )
 
@@ -443,8 +485,14 @@ private fun CircleToSearchScreen(
         // Expandable "All Text" glass sheet when requested
         AnimatedVisibility(
             visible = showAllTextSheet && bitmap != null,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = slideInVertically(
+                animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                initialOffsetY = { it / 4 }
+            ) + fadeIn(tween(200)),
+            exit = slideOutVertically(
+                animationSpec = tween(160),
+                targetOffsetY = { it / 4 }
+            ) + fadeOut(tween(150)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
@@ -537,63 +585,75 @@ private fun CircleToSearchScreen(
         }
 
         // Floating Circle-to-Search style bottom pill
-        if (bitmap != null) {
-            FloatingBottomPill(
-                isProcessing = isProcessing,
-                ocrError = ocrError,
-                hasCrop = cropRect != null,
-                selectedPreviewText = if (!showAllTextSheet) activeTextForActions else "",
-                hasCroppedText = croppedRegionText.isNotEmpty(),
-                hasSelectedText = selectedLineIndices.isNotEmpty(),
-                detectedUrls = if (!showAllTextSheet) detectedUrls else emptyList(),
-                onClose = onClose,
-                onCopyText = {
-                    if (activeTextForActions.isNotEmpty()) {
-                        copyTextToClipboard(context, activeTextForActions)
+        AnimatedVisibility(
+            visible = bitmap != null && uiEntered,
+            enter = slideInVertically(
+                animationSpec = spring(
+                    dampingRatio = 0.82f,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                initialOffsetY = { it }
+            ) + fadeIn(tween(220)),
+            exit = fadeOut(tween(150)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            if (bitmap != null) {
+                FloatingBottomPill(
+                    isProcessing = isProcessing,
+                    ocrError = ocrError,
+                    hasCrop = cropRect != null,
+                    selectedPreviewText = if (!showAllTextSheet && cropRect != null) croppedRegionText else "",
+                    hasCroppedText = croppedRegionText.isNotEmpty(),
+                    hasSelectedText = selectedLineIndices.isNotEmpty(),
+                    detectedUrls = if (!showAllTextSheet) detectedUrls else emptyList(),
+                    onClose = onClose,
+                    onCopyText = {
+                        if (activeTextForActions.isNotEmpty()) {
+                            copyTextToClipboard(context, activeTextForActions)
+                        }
+                    },
+                    onShareText = {
+                        if (activeTextForActions.isNotEmpty()) {
+                            shareText(context, activeTextForActions)
+                        }
+                    },
+                    onCopyImage = {
+                        val rect = cropRect ?: return@FloatingBottomPill
+                        scope.launch {
+                            val cropped = withContext(Dispatchers.Default) { cropBitmap(bitmap, rect) }
+                            copyImageToClipboard(context, cropped)
+                        }
+                    },
+                    onSaveImage = {
+                        val rect = cropRect ?: return@FloatingBottomPill
+                        scope.launch {
+                            val cropped = withContext(Dispatchers.Default) { cropBitmap(bitmap, rect) }
+                            saveImageToGallery(context, cropped)
+                        }
+                    },
+                    onShareImage = {
+                        val rect = cropRect ?: return@FloatingBottomPill
+                        scope.launch {
+                            val cropped = withContext(Dispatchers.Default) { cropBitmap(bitmap, rect) }
+                            shareImage(context, cropped)
+                        }
+                    },
+                    onOpenUrl = { url ->
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        }
+                    },
+                    onToggleAllText = { showAllTextSheet = !showAllTextSheet },
+                    onPickImage = {
+                        imagePickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
                     }
-                },
-                onShareText = {
-                    if (activeTextForActions.isNotEmpty()) {
-                        shareText(context, activeTextForActions)
-                    }
-                },
-                onCopyImage = {
-                    val rect = cropRect ?: return@FloatingBottomPill
-                    scope.launch {
-                        val cropped = withContext(Dispatchers.Default) { cropBitmap(bitmap, rect) }
-                        copyImageToClipboard(context, cropped)
-                    }
-                },
-                onSaveImage = {
-                    val rect = cropRect ?: return@FloatingBottomPill
-                    scope.launch {
-                        val cropped = withContext(Dispatchers.Default) { cropBitmap(bitmap, rect) }
-                        saveImageToGallery(context, cropped)
-                    }
-                },
-                onShareImage = {
-                    val rect = cropRect ?: return@FloatingBottomPill
-                    scope.launch {
-                        val cropped = withContext(Dispatchers.Default) { cropBitmap(bitmap, rect) }
-                        shareImage(context, cropped)
-                    }
-                },
-                onOpenUrl = { url ->
-                    runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                    }
-                },
-                onToggleAllText = { showAllTextSheet = !showAllTextSheet },
-                onPickImage = {
-                    imagePickerLauncher.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
-            )
+                )
+            }
         }
     }
 }
@@ -601,15 +661,19 @@ private fun CircleToSearchScreen(
 @Composable
 private fun CircleCanvas(
     bitmap: Bitmap,
+    isProcessing: Boolean,
     lines: List<OcrBlock>,
     selectedLineIndices: Set<Int>,
     cropRect: Rect?,
+    uiEntered: Boolean,
     onTapPoint: (imgX: Float, imgY: Float, padPx: Float) -> Unit,
-    onCropChanged: (rect: Rect, isNew: Boolean) -> Unit
+    onCropChanged: (rect: Rect, isNew: Boolean) -> Unit,
+    onCopySelectedText: () -> Unit,
+    onShareSelectedText: () -> Unit,
+    onClearSelection: () -> Unit
 ) {
     val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
     val density = LocalDensity.current
-    val primaryColor = MaterialTheme.colorScheme.primary
     val secondaryColor = MaterialTheme.colorScheme.tertiary
 
     val currentOnTapPoint by rememberUpdatedState(onTapPoint)
@@ -620,8 +684,39 @@ private fun CircleCanvas(
     var dragStartCrop by remember { mutableStateOf<Rect?>(null) }
     var dragCumulativeImgDelta by remember { mutableStateOf(Offset.Zero) }
 
+    val imageScale by animateFloatAsState(
+        targetValue = if (uiEntered) 1f else 1.02f,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "screen_settle"
+    )
+    val scrimAlpha by animateFloatAsState(
+        targetValue = if (cropRect != null) 0.50f else 0.14f,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "scrim_alpha"
+    )
+    val highlightsAlpha by animateFloatAsState(
+        targetValue = if (lines.isNotEmpty()) 1f else 0f,
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "highlights_alpha"
+    )
+    val scanTransition = rememberInfiniteTransition(label = "scan_wave")
+    val scanProgress by scanTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "scan_progress"
+    )
+
     BoxWithConstraints(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                scaleX = imageScale
+                scaleY = imageScale
+            },
         contentAlignment = Alignment.Center
     ) {
         val boxWidthPx = with(density) { maxWidth.toPx() }
@@ -743,8 +838,26 @@ private fun CircleCanvas(
                     )
                 }
         ) {
-            // Subtle dim scrim across screen
-            drawRect(color = Color.Black.copy(alpha = if (cropRect != null) 0.48f else 0.16f))
+            // Smooth dim scrim across screen
+            drawRect(color = Color.Black.copy(alpha = scrimAlpha))
+
+            // Smooth vertical scan beam while OCR runs
+            if (isProcessing) {
+                val bandHeight = size.height * 0.22f
+                val bandTop = -bandHeight + (size.height + bandHeight) * scanProgress
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color(0xFF4FC3F7).copy(alpha = 0.22f),
+                            Color(0xFF7C4DFF).copy(alpha = 0.14f),
+                            Color.Transparent
+                        ),
+                        startY = bandTop,
+                        endY = bandTop + bandHeight
+                    )
+                )
+            }
 
             // Punch clear hole for active crop region
             if (cropRect != null) {
@@ -752,84 +865,101 @@ private fun CircleCanvas(
                 val top = cropRect.top * scale + offsetY
                 val width = cropRect.width() * scale
                 val height = cropRect.height() * scale
+                val radiusPx = 16.dp.toPx()
 
                 drawRoundRect(
                     color = Color.Transparent,
                     topLeft = Offset(left, top),
                     size = Size(width, height),
-                    cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
+                    cornerRadius = CornerRadius(radiusPx, radiusPx),
                     blendMode = BlendMode.Clear
                 )
 
-                // Glowing crop frame
+                // Subtle hairline frame
                 drawRoundRect(
                     brush = Brush.linearGradient(
-                        colors = listOf(Color(0xFF4FC3F7), Color(0xFF7C4DFF), Color(0xFFFF4081)),
+                        colors = listOf(
+                            Color(0xFF4FC3F7).copy(alpha = 0.75f),
+                            Color(0xFF7C4DFF).copy(alpha = 0.75f),
+                            Color(0xFFFF4081).copy(alpha = 0.70f)
+                        ),
                         start = Offset(left, top),
                         end = Offset(left + width, top + height)
                     ),
                     topLeft = Offset(left, top),
                     size = Size(width, height),
-                    cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
-                    style = Stroke(width = 2.5.dp.toPx())
+                    cornerRadius = CornerRadius(radiusPx, radiusPx),
+                    style = Stroke(width = 1.5.dp.toPx())
                 )
 
-                // Corner handles
-                val handleRadius = 6.dp.toPx()
-                val corners = listOf(
-                    Offset(left, top),
-                    Offset(left + width, top),
-                    Offset(left, top + height),
-                    Offset(left + width, top + height)
+                // Clean L-shaped rounded corner brackets
+                val bracketLen = min(20.dp.toPx(), min(width, height) * 0.35f)
+                val bracketStroke = Stroke(
+                    width = 3.5.dp.toPx(),
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
                 )
-                corners.forEach { corner ->
-                    drawCircle(color = Color.White, radius = handleRadius, center = corner)
-                    drawCircle(
-                        color = primaryColor,
-                        radius = handleRadius,
-                        center = corner,
-                        style = Stroke(width = 2.dp.toPx())
-                    )
+                val bracketPath = Path().apply {
+                    // Top-left
+                    moveTo(left, top + bracketLen)
+                    lineTo(left, top)
+                    lineTo(left + bracketLen, top)
+                    // Top-right
+                    moveTo(left + width - bracketLen, top)
+                    lineTo(left + width, top)
+                    lineTo(left + width, top + bracketLen)
+                    // Bottom-left
+                    moveTo(left, top + height - bracketLen)
+                    lineTo(left, top + height)
+                    lineTo(left + bracketLen, top + height)
+                    // Bottom-right
+                    moveTo(left + width - bracketLen, top + height)
+                    lineTo(left + width, top + height)
+                    lineTo(left + width, top + height - bracketLen)
                 }
+                drawPath(
+                    path = bracketPath,
+                    color = Color.White,
+                    style = bracketStroke
+                )
             }
 
-            // Text line highlights (visible on both dark and light UIs)
-            lines.forEachIndexed { index, block ->
-                val rect = block.boundingBox ?: return@forEachIndexed
-                val isSelected = index in selectedLineIndices
-                val inCrop = cropRect != null && Rect.intersects(cropRect, rect)
-                if (cropRect != null && !inCrop) return@forEachIndexed
+            // Text line highlights (subtle when idle, crisp when selected or inside crop)
+            if (highlightsAlpha > 0f) {
+                lines.forEachIndexed { index, block ->
+                    val rect = block.boundingBox ?: return@forEachIndexed
+                    val isSelected = index in selectedLineIndices
+                    val inCrop = cropRect != null && Rect.intersects(cropRect, rect)
+                    if (cropRect != null && !inCrop) return@forEachIndexed
 
-                val topLeft = Offset(rect.left * scale + offsetX, rect.top * scale + offsetY)
-                val size = Size(rect.width() * scale, rect.height() * scale)
-                val color = when {
-                    isSelected -> secondaryColor
-                    inCrop -> Color(0xFF4FC3F7)
-                    else -> Color(0xFF4FC3F7)
+                    val topLeft = Offset(rect.left * scale + offsetX, rect.top * scale + offsetY)
+                    val size = Size(rect.width() * scale, rect.height() * scale)
+                    val color = if (isSelected) secondaryColor else Color(0xFF4FC3F7)
+                    val fillAlpha = when {
+                        isSelected -> 0.34f
+                        inCrop -> 0.18f
+                        else -> 0.08f
+                    } * highlightsAlpha
+                    val strokeAlpha = when {
+                        isSelected -> 0.92f
+                        inCrop -> 0.65f
+                        else -> 0.28f
+                    } * highlightsAlpha
+
+                    drawRoundRect(
+                        color = color.copy(alpha = fillAlpha),
+                        topLeft = topLeft,
+                        size = size,
+                        cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                    )
+                    drawRoundRect(
+                        color = color.copy(alpha = strokeAlpha),
+                        topLeft = topLeft,
+                        size = size,
+                        cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                        style = Stroke(width = (if (isSelected) 1.75.dp else 0.75.dp).toPx())
+                    )
                 }
-                val fillAlpha = when {
-                    isSelected -> 0.36f
-                    inCrop -> 0.20f
-                    else -> 0.12f
-                }
-                val strokeAlpha = when {
-                    isSelected -> 0.95f
-                    inCrop -> 0.70f
-                    else -> 0.35f
-                }
-                drawRoundRect(
-                    color = color.copy(alpha = fillAlpha),
-                    topLeft = topLeft,
-                    size = size,
-                    cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
-                )
-                drawRoundRect(
-                    color = color.copy(alpha = strokeAlpha),
-                    topLeft = topLeft,
-                    size = size,
-                    cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
-                    style = Stroke(width = (if (isSelected) 1.75.dp else 0.85.dp).toPx())
-                )
             }
 
             // Active freehand glowing lasso stroke
@@ -854,6 +984,127 @@ private fun CircleCanvas(
                     brush = glowBrush,
                     style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
+            }
+        }
+
+        // Floating Copy / Share pill positioned right next to selected text
+        val selectionImgBounds = remember(lines, selectedLineIndices) {
+            if (selectedLineIndices.isEmpty()) {
+                null
+            } else {
+                var union: Rect? = null
+                selectedLineIndices.forEach { idx ->
+                    val box = lines.getOrNull(idx)?.boundingBox ?: return@forEach
+                    union = if (union == null) Rect(box) else Rect(union).apply { union(box) }
+                }
+                union
+            }
+        }
+
+        var lastSelectionBounds by remember { mutableStateOf<Rect?>(null) }
+        if (selectionImgBounds != null) {
+            lastSelectionBounds = selectionImgBounds
+        }
+        val activeSelectionBounds = selectionImgBounds ?: lastSelectionBounds
+        var toolbarSize by remember { mutableStateOf(IntSize.Zero) }
+
+        val targetToolbarOffset = if (activeSelectionBounds != null) {
+            val edgeMarginPx = with(density) { 12.dp.toPx() }
+            val gapPx = with(density) { 10.dp.toPx() }
+            val statusTopPx = WindowInsets.statusBars.getTop(density).toFloat() + with(density) { 8.dp.toPx() }
+            val bottomLimitPx = boxHeightPx -
+                WindowInsets.navigationBars.getBottom(density).toFloat() -
+                with(density) { 130.dp.toPx() }
+
+            val selLeft = activeSelectionBounds.left * scale + offsetX
+            val selTop = activeSelectionBounds.top * scale + offsetY
+            val selRight = activeSelectionBounds.right * scale + offsetX
+            val selBottom = activeSelectionBounds.bottom * scale + offsetY
+
+            val targetX = ((selLeft + selRight) / 2f - toolbarSize.width / 2f)
+                .coerceIn(
+                    edgeMarginPx,
+                    (boxWidthPx - toolbarSize.width - edgeMarginPx).coerceAtLeast(edgeMarginPx)
+                )
+            val aboveY = selTop - toolbarSize.height - gapPx
+            val belowY = selBottom + gapPx
+            val rawY = if (aboveY >= statusTopPx) aboveY else belowY
+            val targetY = rawY.coerceIn(
+                statusTopPx,
+                (bottomLimitPx - toolbarSize.height).coerceAtLeast(statusTopPx)
+            )
+            IntOffset(targetX.roundToInt(), targetY.roundToInt())
+        } else {
+            IntOffset.Zero
+        }
+
+        val animatedToolbarOffset by animateIntOffsetAsState(
+            targetValue = targetToolbarOffset,
+            animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium),
+            label = "toolbar_offset"
+        )
+
+        AnimatedVisibility(
+            visible = selectionImgBounds != null && cropRect == null,
+            enter = fadeIn(tween(160)) + scaleIn(
+                initialScale = 0.90f,
+                animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMedium)
+            ),
+            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.90f, animationSpec = tween(120)),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .offset { animatedToolbarOffset }
+                .onSizeChanged { toolbarSize = it }
+                .graphicsLayer(alpha = if (toolbarSize == IntSize.Zero) 0f else 1f)
+        ) {
+            GlassSurface(
+                shape = RoundedCornerShape(24.dp),
+                tint = MaterialTheme.colorScheme.surfaceContainerHigh,
+                alpha = 0.94f,
+                fallbackAlpha = 0.98f,
+                borderAlpha = 0.30f,
+                shadowElevation = 10.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    TextButton(
+                        onClick = onCopySelectedText,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Copy", fontWeight = FontWeight.Medium)
+                    }
+                    IconButton(
+                        onClick = onShareSelectedText,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.Share,
+                            contentDescription = "Share",
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    IconButton(
+                        onClick = onClearSelection,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.Close,
+                            contentDescription = "Clear selection",
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
             }
         }
     }
@@ -916,12 +1167,16 @@ private fun FloatingBottomPill(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        if (selectedPreviewText.isNotBlank()) {
+        AnimatedVisibility(
+            visible = selectedPreviewText.isNotBlank(),
+            enter = expandVertically(spring(dampingRatio = 0.85f)) + fadeIn(tween(160)),
+            exit = shrinkVertically(tween(120)) + fadeOut(tween(120))
+        ) {
             GlassSurface(
                 shape = RoundedCornerShape(16.dp),
                 tint = MaterialTheme.colorScheme.surfaceContainerHigh,
-                alpha = 0.90f,
-                fallbackAlpha = 0.96f,
+                alpha = 0.92f,
+                fallbackAlpha = 0.97f,
                 shadowElevation = 6.dp
             ) {
                 Text(
@@ -935,7 +1190,11 @@ private fun FloatingBottomPill(
             }
         }
 
-        if (detectedUrls.isNotEmpty()) {
+        AnimatedVisibility(
+            visible = detectedUrls.isNotEmpty(),
+            enter = expandVertically(spring(dampingRatio = 0.85f)) + fadeIn(tween(160)),
+            exit = shrinkVertically(tween(120)) + fadeOut(tween(120))
+        ) {
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -973,6 +1232,12 @@ private fun FloatingBottomPill(
         ) {
             Row(
                 modifier = Modifier
+                    .animateContentSize(
+                        animationSpec = spring(
+                            dampingRatio = 0.82f,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    )
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -986,80 +1251,122 @@ private fun FloatingBottomPill(
                     )
                 }
 
-                when {
-                    hasCrop -> {
-                        Button(onClick = onCopyImage) {
-                            Icon(Icons.Outlined.ContentCopy, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Copy Image")
-                        }
-                        FilledTonalButton(onClick = onSaveImage) {
-                            Icon(Icons.Outlined.Download, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Save")
-                        }
-                        IconButton(onClick = onShareImage) {
-                            Icon(Icons.Outlined.Share, contentDescription = "Share image")
-                        }
-                        if (hasCroppedText) {
-                            FilledTonalButton(onClick = onCopyText) {
-                                Icon(Icons.Outlined.ContentCopy, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Copy Text")
+                val pillMode = when {
+                    hasCrop -> 1
+                    hasSelectedText -> 2
+                    else -> 0
+                }
+                AnimatedContent(
+                    targetState = pillMode,
+                    transitionSpec = {
+                        (fadeIn(tween(180)) + scaleIn(initialScale = 0.94f, animationSpec = tween(180)))
+                            .togetherWith(fadeOut(tween(120)))
+                    },
+                    label = "pill_mode"
+                ) { mode ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        when (mode) {
+                            1 -> {
+                                Button(
+                                    onClick = onCopyImage,
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(Icons.Outlined.ContentCopy, null, Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Copy Image")
+                                }
+                                FilledTonalButton(
+                                    onClick = onSaveImage,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Download, null, Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Save")
+                                }
+                                IconButton(onClick = onShareImage) {
+                                    Icon(
+                                        Icons.Outlined.Share,
+                                        contentDescription = "Share image",
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                if (hasCroppedText) {
+                                    FilledTonalButton(
+                                        onClick = onCopyText,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.ContentCopy, null, Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Copy Text")
+                                    }
+                                }
                             }
-                        }
-                    }
 
-                    hasSelectedText -> {
-                        Button(onClick = onCopyText) {
-                            Icon(Icons.Outlined.ContentCopy, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Copy Text")
-                        }
-                        FilledTonalButton(onClick = onShareText) {
-                            Icon(Icons.Outlined.Share, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Share")
-                        }
-                        IconButton(onClick = onToggleAllText) {
-                            Icon(Icons.Outlined.SelectAll, contentDescription = "All text")
-                        }
-                    }
+                            2 -> {
+                                Button(
+                                    onClick = onCopyText,
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(Icons.Outlined.ContentCopy, null, Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Copy Text")
+                                }
+                                FilledTonalButton(
+                                    onClick = onShareText,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Share, null, Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Share")
+                                }
+                                IconButton(onClick = onToggleAllText) {
+                                    Icon(
+                                        Icons.Outlined.SelectAll,
+                                        contentDescription = "All text",
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
 
-                    else -> {
-                        if (isProcessing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier
-                                    .padding(horizontal = 8.dp)
-                                    .size(18.dp),
-                                strokeWidth = 2.dp
-                            )
-                        }
-                        Text(
-                            text = when {
-                                isProcessing -> "Scanning screen..."
-                                ocrError != null -> "OCR error: $ocrError"
-                                else -> "Circle image or tap text"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 8.dp)
-                        )
-                        IconButton(onClick = onToggleAllText) {
-                            Icon(
-                                Icons.Outlined.SelectAll,
-                                contentDescription = "All text",
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        IconButton(onClick = onPickImage) {
-                            Icon(
-                                Icons.Outlined.Image,
-                                contentDescription = "Pick image",
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
+                            else -> {
+                                if (isProcessing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier
+                                            .padding(horizontal = 8.dp)
+                                            .size(18.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                }
+                                Text(
+                                    text = when {
+                                        isProcessing -> "Scanning screen..."
+                                        ocrError != null -> "OCR error: $ocrError"
+                                        else -> "Circle image or tap text"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 8.dp)
+                                )
+                                IconButton(onClick = onToggleAllText) {
+                                    Icon(
+                                        Icons.Outlined.SelectAll,
+                                        contentDescription = "All text",
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                IconButton(onClick = onPickImage) {
+                                    Icon(
+                                        Icons.Outlined.Image,
+                                        contentDescription = "Pick image",
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TopAppBarColors
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
@@ -159,6 +160,7 @@ fun GlassSurface(
         modifier = modifier,
         shape = shape,
         color = tint.copy(alpha = effectiveAlpha),
+        contentColor = MaterialTheme.colorScheme.contentColorFor(tint),
         tonalElevation = tonalElevation,
         shadowElevation = shadowElevation,
         border = BorderStroke(

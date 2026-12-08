@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name">Dalal</string>
     <string name="launcher_name">Dalal Launcher</string>
+    <string name="assistant_name">Dalal Screen OCR</string>
     <string name="widget_app_shortcut_label">App Shortcut (1x1)</string>
     <string name="widget_app_shortcut_description">Launch and auto-enable a selected app without a shortcut badge</string>
     <string name="widget_disable_all_label">Disable All Apps (1x1)</string>

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Error
 import androidx.compose.material.icons.outlined.Home
@@ -77,6 +78,9 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import ganesh.gfx.dalal.assistant.OcrAssistActivity
+import ganesh.gfx.dalal.assistant.OcrVoiceInteractionService
+import ganesh.gfx.dalal.assistant.openAssistantSettings
 import ganesh.gfx.dalal.data.PreferencesRepository
 import ganesh.gfx.dalal.launcher.LauncherActivity
 import ganesh.gfx.dalal.service.ScreenLockMonitorService
@@ -592,6 +596,93 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.clickable {
                         context.startActivity(Intent(context, LauncherActivity::class.java))
+                    }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Screen OCR Assistant Section
+            val assistantServiceComponent = remember(context) {
+                ComponentName(context, OcrVoiceInteractionService::class.java)
+            }
+            val assistantActivityComponent = remember(context) {
+                ComponentName(context, OcrAssistActivity::class.java)
+            }
+            var assistantEnabled by remember {
+                mutableStateOf(
+                    context.packageManager.getComponentEnabledSetting(assistantServiceComponent) !=
+                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                )
+            }
+
+            Text(
+                text = "Screen OCR Assistant",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+
+            ListItem(
+                colors = glassListItemColors(),
+                headlineContent = { Text("Enable Screen OCR Assistant") },
+                supportingContent = { Text("Register Dalal as a Digital Assistant to OCR screen on shortcut") },
+                leadingContent = {
+                    Icon(Icons.Outlined.DocumentScanner, contentDescription = null)
+                },
+                trailingContent = {
+                    Switch(
+                        checked = assistantEnabled,
+                        onCheckedChange = { enabled ->
+                            assistantEnabled = enabled
+                            val newState = if (enabled) {
+                                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                            } else {
+                                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                            }
+                            context.packageManager.setComponentEnabledSetting(
+                                assistantServiceComponent,
+                                newState,
+                                PackageManager.DONT_KILL_APP
+                            )
+                            context.packageManager.setComponentEnabledSetting(
+                                assistantActivityComponent,
+                                newState,
+                                PackageManager.DONT_KILL_APP
+                            )
+                        }
+                    )
+                }
+            )
+
+            if (assistantEnabled) {
+                ListItem(
+                    colors = glassListItemColors(),
+                    headlineContent = { Text("Set as Default Assistant") },
+                    supportingContent = { Text("Open Android Digital Assistant settings (enable Use screenshot)") },
+                    leadingContent = {
+                        Icon(Icons.Outlined.Apps, contentDescription = null)
+                    },
+                    trailingContent = {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                    },
+                    modifier = Modifier.clickable {
+                        openAssistantSettings(context)
+                    }
+                )
+
+                ListItem(
+                    colors = glassListItemColors(),
+                    headlineContent = { Text("Test Screen OCR") },
+                    supportingContent = { Text("Pick an image to test on-device text recognition") },
+                    leadingContent = {
+                        Icon(Icons.Outlined.OpenInNew, contentDescription = null)
+                    },
+                    trailingContent = {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                    },
+                    modifier = Modifier.clickable {
+                        context.startActivity(Intent(context, OcrAssistActivity::class.java))
                     }
                 )
             }
